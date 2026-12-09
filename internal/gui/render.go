@@ -32,7 +32,7 @@ func (a *App) dpi() float64 {
 // loadFonts loads the font set for the window's display scale. The atlas
 // is emptied and every row is repainted.
 func (a *App) loadFonts() error {
-	f, err := font.NewSet(a.opt.Font, "", a.dpi(), 0)
+	f, err := font.NewSet(a.opt.Font, a.opt.FontWide, a.dpi(), a.opt.Linespace)
 	if err != nil {
 		return err
 	}

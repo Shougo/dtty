@@ -25,6 +25,17 @@ type Options struct {
 	TermName string
 	// Scrollback is the maximum number of scrollback lines.
 	Scrollback uint
+	// Colors are the default colors, from the configuration file.
+	Colors Colors
+}
+
+// Colors are default colors. A nil color keeps libghostty's default.
+// The program can change them (OSC 4, 10, 11, 12) and reset them back
+// to these (OSC 104, 110, 111, 112).
+type Colors struct {
+	Foreground, Background, Cursor *screen.Color
+	// Palette replaces palette entries from index 0 (at most 256).
+	Palette []screen.Color
 }
 
 // Terminal is the terminal state.
@@ -84,7 +95,44 @@ func New(opt Options) (*Terminal, error) {
 		vt.Close()
 		return nil, err
 	}
+	if err := vt.setColors(opt.Colors); err != nil {
+		vt.Close()
+		return nil, err
+	}
 	return vt, nil
+}
+
+func toRGB(c screen.Color) ghostty.ColorRGB {
+	r, g, b := c.RGB()
+	return ghostty.ColorRGB{R: r, G: g, B: b}
+}
+
+// setColors sets the default colors.
+func (vt *Terminal) setColors(c Colors) error {
+	for _, s := range []struct {
+		c   *screen.Color
+		set func(*ghostty.ColorRGB) error
+	}{
+		{c.Foreground, vt.t.SetColorForeground},
+		{c.Background, vt.t.SetColorBackground},
+		{c.Cursor, vt.t.SetColorCursor},
+	} {
+		if s.c == nil {
+			continue
+		}
+		rgb := toRGB(*s.c)
+		if err := s.set(&rgb); err != nil {
+			return err
+		}
+	}
+	if len(c.Palette) == 0 {
+		return nil
+	}
+	p := ghostty.DefaultPalette()
+	for i, col := range c.Palette[:min(len(c.Palette), len(p))] {
+		p[i] = toRGB(col)
+	}
+	return vt.t.SetColorPalette(&p)
 }
 
 // Close frees the terminal.

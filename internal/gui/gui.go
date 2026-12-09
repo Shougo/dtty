@@ -38,6 +38,13 @@ type Options struct {
 	// Font is a font list in the 'guifont' form ng uses:
 	// "Family One,Family Two:h11".
 	Font string
+	// FontWide is a font list for double-width characters, tried before
+	// Font, in the same form ('guifontwide' in ng); "" for none.
+	FontWide string
+	// Linespace is extra pixels between rows.
+	Linespace int
+	// Colors are the default colors.
+	Colors vt.Colors
 	// Command is the program to run, with its arguments.
 	Command []string
 	// TermName is $TERM for the program.
@@ -143,6 +150,7 @@ func Run(opt Options) error {
 		Out:        ptyWriter{a.master},
 		TermName:   opt.TermName,
 		Scrollback: opt.Scrollback,
+		Colors:     opt.Colors,
 	})
 	if err != nil {
 		return err

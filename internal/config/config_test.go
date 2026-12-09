@@ -1,0 +1,157 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseColor(t *testing.T) {
+	for in, want := range map[string]Color{
+		"#1a1b26": 0x1a1b26,
+		"1A1B26":  0x1a1b26,
+		"#fff":    0xffffff,
+		" #000 ":  0,
+	} {
+		got, err := ParseColor(in)
+		if err != nil || got != want {
+			t.Errorf("ParseColor(%q) = %06x, %v; want %06x", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "#12345", "#gggggg", "red"} {
+		if _, err := ParseColor(in); err == nil {
+			t.Errorf("ParseColor(%q): no error", in)
+		}
+	}
+}
+
+func TestParseEmpty(t *testing.T) {
+	got, err := Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, Default()) {
+		t.Errorf("Parse(empty) = %+v; want defaults %+v", got, Default())
+	}
+}
+
+func TestParseFull(t *testing.T) {
+	src := `
+term = "xterm-256color"
+scrollback = 500
+
+[font]
+family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]
+wide_family = "Noto Sans Mono CJK JP"
+size = 12.5
+linespace = 2
+
+[colors]
+foreground = "#c0caf5"
+background = "#1a1b26"
+cursor = "#fff"
+palette = ["#000000", "#ff0000"]
+`
+	got, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		Term:       "xterm-256color",
+		Scrollback: 500,
+		Font: Font{
+			Family:     []string{"JetBrains Mono", "Noto Sans Mono CJK JP"},
+			WideFamily: []string{"Noto Sans Mono CJK JP"},
+			Size:       12.5,
+			Linespace:  2,
+		},
+		Colors: Colors{
+			Foreground: OptColor{0xc0caf5, true},
+			Background: OptColor{0x1a1b26, true},
+			Cursor:     OptColor{0xffffff, true},
+			Palette:    []Color{0x000000, 0xff0000},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Parse = %+v\nwant    %+v", got, want)
+	}
+}
+
+func TestParsePartial(t *testing.T) {
+	got, err := Parse([]byte("[font]\nfamily = \"Hack\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Font.Family, []string{"Hack"}) || got.Font.Size != DefaultFontSize ||
+		got.Term != DefaultTerm || got.Colors.Foreground.Set {
+		t.Errorf("Parse = %+v", got)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	for src, want := range map[string]string{
+		`termm = "x"`:                       "termm",
+		"[colors]\nforground = \"#000\"":    "forground",
+		"[colors]\nforeground = \"blue\"":   "colors.foreground",
+		"[colors]\npalette = [\"#000\", 1]": "",
+		"[font]\nsize = 0":                  "font.size",
+		"[font]\nfamily = 3":                "font.family",
+		"[font]\nfamily = [\"a\", 3]":       "font.family[1]",
+		`term = ""`:                         "term",
+		"scrollback = -1":                   "scrollback",
+		"term = ":                           "line 1",
+	} {
+		_, err := Parse([]byte(src))
+		if err == nil {
+			t.Errorf("Parse(%q): no error", src)
+			continue
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Parse(%q) = %v; want it to mention %q", src, err, want)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	got, err := Load(filepath.Join(dir, "missing.toml"))
+	if err != nil || !reflect.DeepEqual(got, Default()) {
+		t.Errorf("Load(missing) = %+v, %v; want defaults", got, err)
+	}
+	bad := filepath.Join(dir, "bad.toml")
+	os.WriteFile(bad, []byte("[colors]\nforeground = \"nope\"\n"), 0o644)
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), bad) {
+		t.Errorf("Load(bad) = %v; want an error naming the file", err)
+	}
+}
+
+func TestPath(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/x/cfg")
+	if p, _ := Path(); p != "/x/cfg/dtty/config.toml" {
+		t.Errorf("Path = %q", p)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "relative") // ignored, as the spec says
+	t.Setenv("HOME", "/home/u")
+	if p, _ := Path(); p != "/home/u/.config/dtty/config.toml" {
+		t.Errorf("Path = %q", p)
+	}
+}
+
+func TestGUIFont(t *testing.T) {
+	for _, c := range []struct {
+		fam  []string
+		size float64
+		want string
+	}{
+		{nil, 11, ""},
+		{[]string{"monospace"}, 11, "monospace:h11"},
+		{[]string{"A B", "C"}, 10.5, "A B,C:h10.5"},
+		{[]string{"Odd,Name:x"}, 9, `Odd\,Name\:x:h9`},
+	} {
+		if got := GUIFont(c.fam, c.size); got != c.want {
+			t.Errorf("GUIFont(%q, %v) = %q; want %q", c.fam, c.size, got, c.want)
+		}
+	}
+}

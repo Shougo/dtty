@@ -70,19 +70,72 @@ the shared library instead, build with `-tags dynamic` and set
 ## Usage
 
 ```
-dtty [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e command [args...]]
+dtty [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e command [args...]]
 ```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `-font` | `monospace:h11` | font list, `Family One,Family Two:h11` (as `'guifont'` in ng) |
-| `-term` | `xterm-ghostty` | `$TERM` for the program |
+| `-config` | `$XDG_CONFIG_HOME/dtty/config.toml` | configuration file (see below) |
+| `-font` | from the file | font list, `Family One,Family Two:h11` (as `'guifont'` in ng); overrides `[font]` |
+| `-term` | from the file | `$TERM` for the program; overrides `term` |
 | `-geometry` | `80x24` | initial size in cells |
 | `-trace` | off | print startup timings to stderr |
 | `-e` | `$SHELL` | run the remaining arguments instead of the shell |
 
 `xterm-ghostty` needs Ghostty's terminfo entry. If it is not installed
-(`infocmp xterm-ghostty` fails), use `-term xterm-256color`.
+(`infocmp xterm-ghostty` fails), use `-term xterm-256color` or set
+`term` in the configuration file.
+
+## Configuration
+
+dtty reads `$XDG_CONFIG_HOME/dtty/config.toml`
+(`~/.config/dtty/config.toml` when `XDG_CONFIG_HOME` is not set). The
+file is optional, and every key in it is optional: what it leaves out
+keeps the default below. An unknown key or a bad value is reported on
+stderr, and dtty then starts with the built-in settings. Changes take
+effect the next time dtty starts.
+
+```toml
+term = "xterm-ghostty"
+scrollback = 10000
+
+[font]
+family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]  # or one string
+# wide_family = "Noto Sans Mono CJK JP"  # tried first for wide characters
+size = 11
+linespace = 0
+
+[colors]
+foreground = "#c0caf5"
+background = "#1a1b26"
+cursor = "#c0caf5"
+# 0-7: black red green yellow blue magenta cyan white; 8-15: bright
+palette = [
+  "#15161e", "#f7768e", "#9ece6a", "#e0af68",
+  "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+  "#414868", "#f7768e", "#9ece6a", "#e0af68",
+  "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+]
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `term` | `xterm-ghostty` | `$TERM` for the program |
+| `scrollback` | `10000` | maximum scrollback lines |
+| `font.family` | `"monospace"` | font families, first match first; fontconfig falls back for missing characters |
+| `font.wide_family` | none | families tried first for double-width characters (`'guifontwide'` in ng) |
+| `font.size` | `11` | size in points |
+| `font.linespace` | `0` | extra pixels between rows |
+| `colors.foreground` | libghostty's | default text color |
+| `colors.background` | libghostty's | default background |
+| `colors.cursor` | text color under the cursor | cursor color |
+| `colors.palette` | libghostty's | palette entries from index 0 (16 for the ANSI colors, up to 256) |
+
+Colors are written `#rrggbb` or `#rgb`. Programs can still change the
+colors with OSC 4/10/11/12, and OSC 104/110/111/112 resets them to the
+values in the file.
+
+## Keys
 
 | Key | Action |
 | --- | --- |
@@ -95,6 +148,7 @@ dtty [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e command [args.
 | Package | Role | From ng |
 | --- | --- | --- |
 | `cmd/dtty` | command line | new |
+| `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
 | `internal/gui` | SDL3 window, event loop, keys, input method | ported (`internal/gui`) |
 | `internal/vt` | libghostty-vt terminal; copies its state into `screen`; encodes keys, pastes, focus | new |
 | `internal/screen` | cells with resolved colors, cursor, dirty rows | new (replaces ng's `screen`) |
