@@ -1,0 +1,343 @@
+// Package vt is dtty's terminal state: libghostty-vt's Terminal, fed with
+// what the program in the pty writes, and copied into a screen.Screen for
+// drawing. It also turns keys, pastes and focus changes into the bytes
+// the program expects, following the modes the program has set.
+//
+// A Terminal is not safe for concurrent use: dtty uses it from the main
+// (SDL) thread only.
+package vt
+
+import (
+	"io"
+
+	ghostty "go.mitchellh.com/libghostty"
+
+	"github.com/Shougo/dtty/internal/screen"
+)
+
+// Options configure New.
+type Options struct {
+	Cols, Rows int
+	// Out receives the terminal's replies to queries (device attributes,
+	// cursor position and so on): the pty.
+	Out io.Writer
+	// TermName is the $TERM given to the program, reported to XTGETTCAP.
+	TermName string
+	// Scrollback is the maximum number of scrollback lines.
+	Scrollback uint
+}
+
+// Terminal is the terminal state.
+type Terminal struct {
+	t   *ghostty.Terminal
+	rs  *ghostty.RenderState
+	ri  *ghostty.RenderStateRowIterator
+	rc  *ghostty.RenderStateRowCells
+	enc *ghostty.KeyEncoder
+	kev *ghostty.KeyEvent
+	out io.Writer
+
+	titleChanged bool
+	bell         bool
+	text         []byte // scratch for graphemes
+}
+
+// New creates a terminal of the given size.
+func New(opt Options) (*Terminal, error) {
+	vt := &Terminal{out: opt.Out}
+	opts := []ghostty.TerminalOption{
+		ghostty.WithSize(uint16(opt.Cols), uint16(opt.Rows)),
+		ghostty.WithMaxScrollbackLines(opt.Scrollback),
+		ghostty.WithWritePty(func(_ *ghostty.Terminal, data []byte) {
+			if vt.out != nil {
+				vt.out.Write(data)
+			}
+		}),
+		ghostty.WithTitleChanged(func(*ghostty.Terminal) { vt.titleChanged = true }),
+		ghostty.WithBell(func(*ghostty.Terminal) { vt.bell = true }),
+		ghostty.WithXtversion(func(*ghostty.Terminal) string { return "dtty" }),
+	}
+	if opt.TermName != "" {
+		opts = append(opts, ghostty.WithTerminfoName(opt.TermName))
+	}
+	var err error
+	if vt.t, err = ghostty.NewTerminal(opts...); err != nil {
+		return nil, err
+	}
+	if vt.rs, err = ghostty.NewRenderState(); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	if vt.ri, err = ghostty.NewRenderStateRowIterator(); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	if vt.rc, err = ghostty.NewRenderStateRowCells(); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	if vt.enc, err = ghostty.NewKeyEncoder(); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	if vt.kev, err = ghostty.NewKeyEvent(); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	return vt, nil
+}
+
+// Close frees the terminal.
+func (vt *Terminal) Close() {
+	if vt.kev != nil {
+		vt.kev.Close()
+	}
+	if vt.enc != nil {
+		vt.enc.Close()
+	}
+	if vt.rc != nil {
+		vt.rc.Close()
+	}
+	if vt.ri != nil {
+		vt.ri.Close()
+	}
+	if vt.rs != nil {
+		vt.rs.Close()
+	}
+	if vt.t != nil {
+		vt.t.Close()
+	}
+}
+
+// Write feeds output of the program to the terminal. It never fails.
+func (vt *Terminal) Write(p []byte) (int, error) {
+	vt.t.VTWrite(p)
+	return len(p), nil
+}
+
+// Resize changes the grid size. cellW and cellH are the cell size in
+// pixels, for programs that ask for it (and later for images).
+func (vt *Terminal) Resize(cols, rows, cellW, cellH int) error {
+	return vt.t.Resize(uint16(max(1, cols)), uint16(max(1, rows)), uint32(cellW), uint32(cellH))
+}
+
+// TakeTitle returns the window title the program set, and whether it
+// changed since the last call.
+func (vt *Terminal) TakeTitle() (string, bool) {
+	if !vt.titleChanged {
+		return "", false
+	}
+	vt.titleChanged = false
+	t, err := vt.t.Title()
+	if err != nil {
+		return "", false
+	}
+	return t, true
+}
+
+// TakeBell reports whether the program rang the bell since the last call.
+func (vt *Terminal) TakeBell() bool {
+	b := vt.bell
+	vt.bell = false
+	return b
+}
+
+// Scroll moves the viewport by delta rows into the scrollback (negative:
+// up, towards older lines).
+func (vt *Terminal) Scroll(delta int) { vt.t.ScrollViewportDelta(delta) }
+
+// ScrollToBottom shows the active screen again.
+func (vt *Terminal) ScrollToBottom() { vt.t.ScrollViewportBottom() }
+
+func rgb(c ghostty.ColorRGB) screen.Color {
+	return screen.Color(c.R)<<16 | screen.Color(c.G)<<8 | screen.Color(c.B)
+}
+
+func resolve(sc ghostty.StyleColor, p *ghostty.Palette, def screen.Color) screen.Color {
+	switch sc.Tag {
+	case ghostty.StyleColorRGB:
+		return rgb(sc.RGB)
+	case ghostty.StyleColorPalette:
+		return rgb(p[sc.Palette])
+	}
+	return def
+}
+
+func cursorShape(s ghostty.CursorStyle) screen.CursorShape {
+	switch s {
+	case ghostty.CursorStyleBar:
+		return screen.CursorBar
+	case ghostty.CursorStyleUnderline:
+		return screen.CursorUnderline
+	case ghostty.CursorStyleBlockHollow:
+		return screen.CursorBlockHollow
+	}
+	return screen.CursorBlock
+}
+
+// Sync copies the terminal's visible state into s: the rows that changed
+// since the last Sync (all rows when the size or the default colors
+// changed), the cursor and the default colors. s is resized to the
+// terminal's size. It reports whether anything must be drawn again.
+func (vt *Terminal) Sync(s *screen.Screen) (bool, error) {
+	if err := vt.rs.Update(vt.t); err != nil {
+		return false, err
+	}
+	dirty, err := vt.rs.Dirty()
+	if err != nil {
+		return false, err
+	}
+	colors, err := vt.rs.Colors()
+	if err != nil {
+		return false, err
+	}
+	cols, err := vt.rs.Cols()
+	if err != nil {
+		return false, err
+	}
+	rows, err := vt.rs.Rows()
+	if err != nil {
+		return false, err
+	}
+	full := dirty == ghostty.RenderStateDirtyFull
+	if int(cols) != s.Width || int(rows) != s.Height {
+		s.Resize(int(cols), int(rows))
+		full = true
+	}
+	fg, bg := rgb(colors.Foreground), rgb(colors.Background)
+	if fg != s.DefaultFG || bg != s.DefaultBG {
+		s.DefaultFG, s.DefaultBG = fg, bg
+		full = true
+	}
+	if full {
+		s.MarkAllDirty()
+	}
+
+	cur, err := vt.rs.Cursor()
+	if err != nil {
+		return false, err
+	}
+	old := s.Cursor
+	s.Cursor = screen.Cursor{
+		Row:      int(cur.ViewportY),
+		Col:      int(cur.ViewportX),
+		Visible:  cur.Visible && cur.ViewportHasValue,
+		Shape:    cursorShape(cur.VisualStyle),
+		Blink:    cur.Blinking,
+		Color:    rgb(colors.Cursor),
+		HasColor: colors.CursorHasValue,
+	}
+	if !s.Cursor.Visible {
+		s.Cursor.Row, s.Cursor.Col = 0, 0
+	}
+	changed := full || dirty != ghostty.RenderStateDirtyFalse || s.Cursor != old
+
+	if dirty != ghostty.RenderStateDirtyFalse || full {
+		if err := vt.syncRows(s, full, &colors.Palette); err != nil {
+			return false, err
+		}
+	}
+	if err := vt.rs.SetDirty(ghostty.RenderStateDirtyFalse); err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+func (vt *Terminal) syncRows(s *screen.Screen, full bool, pal *ghostty.Palette) error {
+	if err := vt.rs.RowIterator(vt.ri); err != nil {
+		return err
+	}
+	for y := 0; vt.ri.Next() && y < s.Height; y++ {
+		d, err := vt.ri.Dirty()
+		if err != nil {
+			return err
+		}
+		if !d && !full {
+			continue
+		}
+		if err := vt.ri.Cells(vt.rc); err != nil {
+			return err
+		}
+		row := s.Row(y)
+		for x := 0; x < len(row) && vt.rc.Next(); x++ {
+			c, err := vt.cell(s, pal)
+			if err != nil {
+				return err
+			}
+			row[x] = c
+		}
+		s.MarkDirty(y)
+		if err := vt.ri.SetDirty(false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cell reads the cell vt.rc is on.
+func (vt *Terminal) cell(s *screen.Screen, pal *ghostty.Palette) (screen.Cell, error) {
+	c := screen.Cell{Width: 1, FG: s.DefaultFG, BG: s.DefaultBG}
+	raw, err := vt.rc.Raw()
+	if err != nil {
+		return c, err
+	}
+	wide, err := raw.Wide()
+	if err != nil {
+		return c, err
+	}
+	switch wide {
+	case ghostty.CellWideWide:
+		c.Width = 2
+	case ghostty.CellWideSpacerTail:
+		c.Width = 0
+	}
+	if vt.text, err = vt.rc.AppendGraphemes(vt.text[:0]); err != nil {
+		return c, err
+	}
+	if len(vt.text) > 0 {
+		c.Text = string(vt.text)
+	}
+	if fg, err := vt.rc.FgColor(); err != nil {
+		return c, err
+	} else if fg != nil {
+		c.FG = rgb(*fg)
+	}
+	if bg, err := vt.rc.BgColor(); err != nil {
+		return c, err
+	} else if bg != nil {
+		c.BG = rgb(*bg)
+	}
+	c.SP = c.FG
+	styled, err := raw.HasStyling()
+	if err != nil || !styled {
+		return c, err
+	}
+	st, err := vt.rc.Style()
+	if err != nil {
+		return c, err
+	}
+	c.Bold, c.Italic, c.Faint = st.Bold(), st.Italic(), st.Faint()
+	c.Invisible, c.Strike, c.Overline = st.Invisible(), st.Strikethrough(), st.Overline()
+	c.Underline = underline(st.Underline())
+	c.SP = resolve(st.UnderlineColor(), pal, c.FG)
+	if st.Inverse() {
+		c.FG, c.BG = c.BG, c.FG
+	}
+	return c, nil
+}
+
+func underline(u ghostty.SGRUnderline) screen.Underline {
+	switch u {
+	case ghostty.UnderlineSingle:
+		return screen.UnderlineSingle
+	case ghostty.UnderlineDouble:
+		return screen.UnderlineDouble
+	case ghostty.UnderlineCurly:
+		return screen.UnderlineCurly
+	case ghostty.UnderlineDotted:
+		return screen.UnderlineDotted
+	case ghostty.UnderlineDashed:
+		return screen.UnderlineDashed
+	}
+	return screen.UnderlineNone
+}

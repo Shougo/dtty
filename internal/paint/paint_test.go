@@ -1,0 +1,150 @@
+package paint
+
+import (
+	"image/png"
+	"os"
+	"testing"
+
+	"github.com/Shougo/dtty/internal/font"
+	"github.com/Shougo/dtty/internal/screen"
+)
+
+func loadFont(t *testing.T) *font.Set {
+	t.Helper()
+	f, err := font.NewSet("monospace:h11", "", 96, 0)
+	if err != nil {
+		t.Skipf("no font: %v", err)
+	}
+	t.Cleanup(f.Close)
+	return f
+}
+
+// put writes text into a row from col, one cell per rune; a rune in
+// wide takes two cells.
+func put(s *screen.Screen, row, col int, text string, wide bool) {
+	cells := s.Row(row)
+	for _, r := range text {
+		w := 1
+		if wide {
+			w = 2
+		}
+		cells[col] = screen.Cell{Text: string(r), Width: w, FG: s.DefaultFG, BG: s.DefaultBG}
+		if wide {
+			cells[col+1] = screen.Cell{Width: 0, FG: s.DefaultFG, BG: s.DefaultBG}
+		}
+		col += w
+	}
+	s.MarkDirty(row)
+}
+
+func newScreen(cols, rows int) *screen.Screen {
+	s := &screen.Screen{DefaultFG: 0xd0d0d0, DefaultBG: 0x101010}
+	s.Resize(cols, rows)
+	return s
+}
+
+func paintAll(s *screen.Screen, f *font.Set) *ImagePainter {
+	p := NewImagePainter(s.Width*f.CellW, s.Height*f.CellH)
+	for r := 0; r < s.Height; r++ {
+		Row(p, s, f, r)
+	}
+	return p
+}
+
+func dump(t *testing.T, name string, p *ImagePainter) {
+	dir := os.Getenv("DTTY_PAINT_DUMP")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(dir + "/" + name + ".png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	png.Encode(f, p.Img)
+}
+
+// Repainting only the dirty rows must give the same pixels as painting
+// the final state from scratch.
+func TestIncrementalRepaintMatchesFullPaint(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(16, 3)
+	put(s, 0, 0, "▽かんじです", false)
+	put(s, 1, 0, "abc", false)
+	s.TakeDirty()
+	p := paintAll(s, f)
+
+	put(s, 0, 1, "漢字", true)
+	for _, r := range s.TakeDirty() {
+		Row(p, s, f, r)
+	}
+	want := paintAll(s, f)
+	dump(t, "incremental", p)
+	if string(p.Img.Pix) != string(want.Img.Pix) {
+		t.Error("incremental repaint differs from a full paint")
+	}
+}
+
+func TestRowColors(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(4, 1)
+	s.Row(0)[1] = screen.Cell{Width: 1, FG: 0xffffff, BG: 0xff0000}
+	p := paintAll(s, f)
+	if got := p.Img.RGBAAt(f.CellW+1, 1); got.R != 0xff || got.G != 0 {
+		t.Errorf("background of cell 1 = %v", got)
+	}
+	if got := p.Img.RGBAAt(1, 1); got.R != 0x10 {
+		t.Errorf("default background = %v", got)
+	}
+}
+
+func TestCursorShapes(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(4, 2)
+	s.Cursor = screen.Cursor{Row: 1, Col: 2, Visible: true, Shape: screen.CursorBlock}
+	p := paintAll(s, f)
+	Cursor(p, s, f, true)
+	x, y := 2*f.CellW+f.CellW/2, f.CellH+f.CellH/2
+	if got := p.Img.RGBAAt(x, y); got.R != 0xd0 {
+		t.Errorf("block cursor center = %v", got)
+	}
+	// Unfocused: hollow, the center keeps the background.
+	p = paintAll(s, f)
+	Cursor(p, s, f, false)
+	if got := p.Img.RGBAAt(x, y); got.R != 0x10 {
+		t.Errorf("hollow cursor center = %v", got)
+	}
+	// Hidden.
+	s.Cursor.Visible = false
+	p = paintAll(s, f)
+	Cursor(p, s, f, true)
+	if got := p.Img.RGBAAt(x, y); got.R != 0x10 {
+		t.Errorf("hidden cursor center = %v", got)
+	}
+}
+
+func TestPreeditAtCursor(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(20, 3)
+	s.Cursor = screen.Cursor{Row: 1, Col: 3, Visible: true}
+	area, cx := DrawPreedit(NewImagePainter(20*f.CellW, 3*f.CellH), s, f,
+		Preedit{Text: "にほんご", Cursor: 4})
+	want := Rect{X: 3 * f.CellW, Y: f.CellH, W: 8 * f.CellW, H: f.CellH}
+	if area != want {
+		t.Errorf("area %+v, want %+v", area, want)
+	}
+	if cx != 3*f.CellW {
+		t.Errorf("candidate x %d, want %d", cx, 3*f.CellW)
+	}
+}
+
+func TestPreeditShiftsLeftAtRightEdge(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(10, 3)
+	s.Cursor = screen.Cursor{Row: 1, Col: 8, Visible: true}
+	area, _ := DrawPreedit(NewImagePainter(10*f.CellW, 3*f.CellH), s, f,
+		Preedit{Text: "変換中", Cursor: 0, SelLen: 3})
+	if area.X != 4*f.CellW || area.W != 6*f.CellW {
+		t.Errorf("area %+v, want x=%d w=%d", area, 4*f.CellW, 6*f.CellW)
+	}
+}

@@ -1,39 +1,68 @@
-// Command dtty is a simple terminal emulator built on libghostty-vt.
+// Command dtty is a simple terminal emulator for Linux, built on
+// libghostty-vt and SDL3.
 //
-// For now it only checks that libghostty-vt is linked correctly: it feeds
-// a short VT sequence to a terminal and prints the result as plain text.
+// Usage:
+//
+//	dtty [-font spec] [-term name] [-geometry COLSxROWS] [-e command [args...]]
 package main
 
 import (
+	"flag"
 	"fmt"
-	"log"
+	"os"
+	"time"
 
-	"go.mitchellh.com/libghostty"
+	"github.com/Shougo/dtty/internal/gui"
 )
 
 func main() {
-	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24))
-	if err != nil {
-		log.Fatal(err)
+	start := time.Now()
+	fontSpec := flag.String("font", "monospace:h11", `font list, as "Family One,Family Two:h11"`)
+	term := flag.String("term", "xterm-ghostty", "$TERM for the program")
+	geometry := flag.String("geometry", "80x24", "initial size in cells, COLSxROWS")
+	trace := flag.Bool("trace", false, "print startup steps to stderr")
+	exec := flag.Bool("e", false, "run the remaining arguments as the command")
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "usage: dtty [options] [-e command [args...]]\n")
+		flag.PrintDefaults()
 	}
-	defer term.Close()
+	flag.Parse()
 
-	fmt.Fprintf(term, "Hello, \033[1;32mdtty\033[0m!\r\n")
-
-	f, err := libghostty.NewFormatter(term,
-		libghostty.WithFormatterFormat(libghostty.FormatterFormatPlain),
-		libghostty.WithFormatterTrim(true),
-	)
-	if err != nil {
-		log.Fatal(err)
+	var cols, rows int
+	if _, err := fmt.Sscanf(*geometry, "%dx%d", &cols, &rows); err != nil || cols < 1 || rows < 1 {
+		fmt.Fprintf(os.Stderr, "dtty: bad -geometry %q\n", *geometry)
+		os.Exit(2)
 	}
-	defer f.Close()
-
-	out, err := f.FormatString()
-	if err != nil {
-		log.Fatal(err)
+	command := flag.Args()
+	if !*exec && len(command) > 0 {
+		flag.Usage()
+		os.Exit(2)
 	}
-	fmt.Println(out)
-	fmt.Printf("libghostty-vt %s (headers %s)\n",
-		libghostty.Version(), libghostty.HeaderVersion)
+	if len(command) == 0 {
+		command = []string{loginShell()}
+	}
+
+	opt := gui.Options{
+		Cols: cols, Rows: rows,
+		Font:       *fontSpec,
+		Command:    command,
+		TermName:   *term,
+		Scrollback: 10000,
+		Start:      start,
+	}
+	if *trace {
+		opt.Trace = os.Stderr
+	}
+	if err := gui.Run(opt); err != nil {
+		fmt.Fprintln(os.Stderr, "dtty:", err)
+		os.Exit(1)
+	}
+}
+
+// loginShell returns the user's shell: $SHELL, or /bin/sh.
+func loginShell() string {
+	if s := os.Getenv("SHELL"); s != "" {
+		return s
+	}
+	return "/bin/sh"
 }
