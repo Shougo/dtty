@@ -1,0 +1,87 @@
+// Package pty starts a program on a pseudo terminal. It uses only the
+// standard library (/dev/ptmx and ioctls), so dtty needs no pty module.
+package pty
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
+	"unsafe"
+)
+
+// Size is a terminal size in cells and pixels.
+type Size struct {
+	Cols, Rows int
+	// Width and Height are the size of the text area in pixels, for
+	// programs that ask the kernel (TIOCGWINSZ) instead of the terminal.
+	Width, Height int
+}
+
+func ioctl(fd, req uintptr, arg unsafe.Pointer) error {
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
+		return e
+	}
+	return nil
+}
+
+// open returns the master side of a new pty and the path of its slave.
+func open() (*os.File, string, error) {
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	var unlock int32
+	if err := ioctl(master.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+		master.Close()
+		return nil, "", fmt.Errorf("unlockpt: %w", err)
+	}
+	var n uint32
+	if err := ioctl(master.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+		master.Close()
+		return nil, "", fmt.Errorf("ptsname: %w", err)
+	}
+	return master, fmt.Sprintf("/dev/pts/%d", n), nil
+}
+
+// SetSize tells the program on the pty its new size (it gets SIGWINCH).
+func SetSize(master *os.File, s Size) error {
+	ws := struct{ row, col, xpixel, ypixel uint16 }{
+		uint16(s.Rows), uint16(s.Cols), uint16(s.Width), uint16(s.Height),
+	}
+	return ioctl(master.Fd(), syscall.TIOCSWINSZ, unsafe.Pointer(&ws))
+}
+
+// Start runs cmd with a new pty as its controlling terminal and its
+// standard input, output and error, and returns the master side. The
+// caller reads the program's output from it and writes input to it.
+func Start(cmd *exec.Cmd, size Size) (*os.File, error) {
+	master, name, err := open()
+	if err != nil {
+		return nil, err
+	}
+	if err := SetSize(master, size); err != nil {
+		master.Close()
+		return nil, err
+	}
+	slave, err := os.OpenFile(name, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		master.Close()
+		return nil, err
+	}
+	defer slave.Close()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	// A new session whose controlling terminal is the pty (fd 0 in the
+	// child), so that job control and ^C work.
+	cmd.SysProcAttr.Setsid = true
+	cmd.SysProcAttr.Setctty = true
+	cmd.SysProcAttr.Ctty = 0
+	if err := cmd.Start(); err != nil {
+		master.Close()
+		return nil, err
+	}
+	return master, nil
+}
