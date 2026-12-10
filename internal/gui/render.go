@@ -225,6 +225,14 @@ func (a *App) present() {
 		a.terminalChanged()
 		a.drawn = false // painted now, presented below
 	}
+	// Presenting reads only a.scr (images are copied into it), so the
+	// reader may parse meanwhile.
+	a.withoutTerm(a.presentScreen)
+}
+
+// presentScreen draws the screen texture, images, cursor and overlays
+// and presents the frame. It must not touch a.term.
+func (a *App) presentScreen() {
 	if a.stats != nil {
 		defer a.stats.presentPhase.since(time.Now())
 	}

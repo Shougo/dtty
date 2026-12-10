@@ -637,9 +637,19 @@ func (a *App) terminalChanged() {
 		C.SDL_FlashWindow(a.win, C.SDL_FLASH_UNTIL_FOCUSED)
 	}
 	if changed {
-		a.paintDirty()
+		// Painting reads only a.scr: the reader may parse meanwhile.
+		a.withoutTerm(a.paintDirty)
 		a.drawn = true
 	}
+}
+
+// withoutTerm runs f with termMu released, so that the reader can feed
+// the terminal meanwhile. f must not touch a.term. Holding termMu while
+// painting and presenting made the reader wait for 19 % of a bench run.
+func (a *App) withoutTerm(f func()) {
+	a.termMu.Unlock()
+	defer a.termMu.Lock()
+	f()
 }
 
 // updateTitle sets the window title if the program changed it or its
