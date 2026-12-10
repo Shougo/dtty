@@ -1,7 +1,7 @@
 # Measuring dtty
 
 Scripts to compare dtty with other terminals (Ghostty, foot, Alacritty,
-kitty) on the same machine, with the same input and the same steps.
+kitty, odango) on the same machine, with the same input and the same steps.
 Results go to `bench-out/` (ignored by git).
 
 | What | Script | Measures |

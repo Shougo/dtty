@@ -4,7 +4,7 @@
 #
 #   scripts/bench/run.sh [TERMINAL...]
 #
-# TERMINAL is dtty, ghostty, foot, alacritty or kitty (default: the first
+# TERMINAL is dtty, ghostty, foot, alacritty, kitty or odango (default: the first
 # four; ones that are not installed are skipped). For each terminal, it
 # opens a window running inner.sh, which cats every file REPS times and
 # records how long each cat took. cat ends only when the terminal has

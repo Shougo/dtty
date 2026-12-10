@@ -26,6 +26,21 @@ launch() {
 	kitty)
 		kitty --class "$class" -o initial_window_width="${COLS}c" -o initial_window_height="${ROWS}c" "$@" 2>>"$OUT/kitty.stderr" &
 		;;
+	odango)
+		# odango has no flags for the command, the size or the app_id: it
+		# runs $SHELL in a 960x600 window with the app_id "odango". So
+		# the command goes in a script given as SHELL, and the size in
+		# cells depends on its font (results.tsv records it).
+		local cmd=$OUT/odango-command.sh
+		{
+			echo '#!/bin/sh'
+			printf 'exec'
+			printf ' %q' "$@"
+			echo
+		} >"$cmd"
+		chmod +x "$cmd"
+		SHELL=$cmd odango 2>>"$OUT/odango.stderr" &
+		;;
 	*)
 		echo "unknown terminal $name" >&2
 		return 1
@@ -42,6 +57,10 @@ float_windows() {
 	[ "${FLOAT:-1}" = 1 ] && command -v ntwctl >/dev/null || return 0
 	if ! ntwctl rules | grep -qF 'bench'; then
 		ntwctl rule 'app_id=^bench\.' floating
+	fi
+	# odango's app_id cannot be changed, so all its windows float too.
+	if ! ntwctl rules | grep -qF 'odango'; then
+		ntwctl rule 'app_id=^odango$' floating
 	fi
 }
 
