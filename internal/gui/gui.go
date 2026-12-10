@@ -106,6 +106,12 @@ type App struct {
 	imeArea    [5]int      // last area sent to SDL_SetTextInputArea
 	refreshAt  []time.Time // when to repaint again after a size change
 	presented  bool
+	// gotOutput and presentedOutput are for the trace: the program has
+	// written, and a frame with its output has been presented.
+	gotOutput       bool
+	presentedOutput bool
+	// fontDPI is the DPI the fonts were loaded for.
+	fontDPI float64
 
 	mouse mouseState
 	// toast is a message shown over the window until toastUntil.
@@ -204,13 +210,28 @@ func Run(opt Options) error {
 	defer C.SDL_Quit()
 	a.mark("sdl initialized (video driver " + C.GoString(C.SDL_GetCurrentVideoDriver()) + ")")
 
+	// The fonts are loaded before the window so that it is created at
+	// its real size: a window created at a placeholder size and resized
+	// before it was shown was first presented at the placeholder size on
+	// Wayland. The scale is guessed from the primary display; if the
+	// window turns out to have another, the fonts are loaded again.
+	var guessScale, guessDensity C.float
+	C.dtty_guess_scale(&guessScale, &guessDensity)
+	a.packer = atlas.NewPacker(atlasSize, atlasSize)
+	if err := a.loadFontsAt(96 * float64(guessScale)); err != nil {
+		return err
+	}
+	a.mark("fonts loaded (" + a.fonts.Describe() + ")")
+
+	w, h := a.windowSize(float64(guessDensity))
 	title := C.CString("dtty")
-	a.win = C.dtty_create_window(title, 800, 600)
+	a.win = C.dtty_create_window(title, C.int(w), C.int(h))
 	C.free(unsafe.Pointer(title))
 	if a.win == nil {
 		return sdlError("SDL_CreateWindow")
 	}
 	defer C.SDL_DestroyWindow(a.win)
+	a.mark(fmt.Sprintf("window created (%dx%d, scale %.2f, density %.2f)", w, h, float64(guessScale), float64(guessDensity)))
 	a.ren = C.SDL_CreateRenderer(a.win, nil)
 	if a.ren == nil {
 		return sdlError("SDL_CreateRenderer")
@@ -220,13 +241,14 @@ func Run(opt Options) error {
 	if a.atlasTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_STATIC, atlasSize, atlasSize); a.atlasTex == nil {
 		return sdlError("atlas texture")
 	}
-	a.packer = atlas.NewPacker(atlasSize, atlasSize)
 	a.mark("renderer created (" + C.GoString(C.SDL_GetRendererName(a.ren)) + ")")
 
-	if err := a.loadFonts(); err != nil {
-		return err
+	if dpi := a.dpi(); dpi != a.fontDPI {
+		if err := a.loadFontsAt(dpi); err != nil {
+			return err
+		}
+		a.mark(fmt.Sprintf("fonts loaded again for the window's scale %.2f (guessed %.2f)", dpi/96, float64(guessScale)))
 	}
-	a.mark("fonts loaded (" + a.fonts.Describe() + ")")
 	a.show()
 	C.SDL_StartTextInput(a.win)
 	return a.loop()
@@ -460,6 +482,10 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 		case data := <-a.output:
 			a.term.Write(data)
 			fed = true
+			if !a.gotOutput {
+				a.gotOutput = true
+				a.mark("first program output")
+			}
 			continue
 		default:
 		}

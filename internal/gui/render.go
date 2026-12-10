@@ -6,6 +6,7 @@ package gui
 import "C"
 
 import (
+	"fmt"
 	"math"
 	"time"
 	"unsafe"
@@ -32,10 +33,17 @@ func (a *App) dpi() float64 {
 // loadFonts loads the font set for the window's display scale. The atlas
 // is emptied and every row is repainted.
 func (a *App) loadFonts() error {
-	f, err := font.NewSet(a.opt.Font, a.opt.FontWide, a.dpi(), a.opt.Linespace)
+	return a.loadFontsAt(a.dpi())
+}
+
+// loadFontsAt loads the font set for dpi, which may be set before the
+// window exists.
+func (a *App) loadFontsAt(dpi float64) error {
+	f, err := font.NewSet(a.opt.Font, a.opt.FontWide, dpi, a.opt.Linespace)
 	if err != nil {
 		return err
 	}
+	a.fontDPI = dpi
 	if a.fonts != nil {
 		a.fonts.Close()
 	}
@@ -50,12 +58,24 @@ func (a *App) resetAtlas() {
 	a.packer.Reset()
 }
 
-// show sizes the window for the grid and makes it visible.
+// windowSize returns the window size in logical units that holds the
+// grid, for the pixel density d.
+func (a *App) windowSize(d float64) (w, h int) {
+	w = int(math.Ceil(float64(a.opt.Cols*a.fonts.CellW) / d))
+	h = int(math.Ceil(float64(a.opt.Rows*a.fonts.CellH) / d))
+	return w, h
+}
+
+// show sizes the window for the grid, if it was created with another
+// size, and makes it visible.
 func (a *App) show() {
-	d := float64(C.dtty_pixel_density(a.win))
-	w := int(math.Ceil(float64(a.opt.Cols*a.fonts.CellW) / d))
-	h := int(math.Ceil(float64(a.opt.Rows*a.fonts.CellH) / d))
-	C.SDL_SetWindowSize(a.win, C.int(w), C.int(h))
+	w, h := a.windowSize(float64(C.dtty_pixel_density(a.win)))
+	var cw, ch C.int
+	C.SDL_GetWindowSize(a.win, &cw, &ch)
+	if int(cw) != w || int(ch) != h {
+		C.SDL_SetWindowSize(a.win, C.int(w), C.int(h))
+		a.mark(fmt.Sprintf("window resized from %dx%d to %dx%d before showing", cw, ch, w, h))
+	}
 	C.SDL_ShowWindow(a.win)
 	a.mark("window shown")
 	a.updatePixelSize()
@@ -225,6 +245,10 @@ func (a *App) present() {
 	if !a.presented {
 		a.presented = true
 		a.mark("first frame presented")
+	}
+	if a.gotOutput && !a.presentedOutput {
+		a.presentedOutput = true
+		a.mark("first frame with program output presented")
 	}
 }
 

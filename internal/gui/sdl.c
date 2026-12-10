@@ -213,6 +213,34 @@ bool dtty_draw_image(SDL_Renderer *r, SDL_Texture *t,
 	return SDL_RenderTexture(r, t, &src, &dst);
 }
 
+// dtty_guess_scale guesses, before the window exists, the display scale
+// (SDL_GetWindowDisplayScale) and pixel density a new window will have.
+// On Wayland the output scale is the pixel density of the desktop mode
+// and the content scale is 1; SDL gives a new window the largest output
+// scale (Wayland_CreateWindow). On X11 the content scale comes from
+// Xft.dpi and the density is 1.
+void dtty_guess_scale(float *scale, float *density) {
+	*scale = 1;
+	*density = 1;
+	int n = 0;
+	SDL_DisplayID *ids = SDL_GetDisplays(&n);
+	if (!ids)
+		return;
+	for (int i = 0; i < n; i++) {
+		float c = SDL_GetDisplayContentScale(ids[i]), p = 1;
+		const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(ids[i]);
+		if (m && m->pixel_density > 0)
+			p = m->pixel_density;
+		if (c <= 0)
+			c = 1;
+		if (i == 0 || c * p > *scale) {
+			*scale = c * p;
+			*density = p;
+		}
+	}
+	SDL_free(ids);
+}
+
 float dtty_pixel_density(SDL_Window *w) {
 	float d = SDL_GetWindowPixelDensity(w);
 	return d > 0 ? d : 1.0f;

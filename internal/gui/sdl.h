@@ -44,6 +44,7 @@ bool dtty_blit_layer(SDL_Renderer *r, SDL_Texture *t, int w, int h, bool premult
 SDL_Texture *dtty_create_image(SDL_Renderer *r, int w, int h, const void *pix);
 bool dtty_draw_image(SDL_Renderer *r, SDL_Texture *t,
 	float sx, float sy, float sw, float sh, int dx, int dy, int dw, int dh);
+void dtty_guess_scale(float *scale, float *density);
 float dtty_pixel_density(SDL_Window *w);
 bool dtty_key_up_queued(int scancode);
 bool dtty_set_clipboard_text(const char *text, bool primary);
