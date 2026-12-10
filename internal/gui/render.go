@@ -155,6 +155,9 @@ func (a *App) ensureTextTexture() bool {
 // with the default background then stay transparent in the background
 // texture, for images below the backgrounds.
 func (a *App) paintDirty() {
+	if a.stats != nil {
+		defer a.stats.paint.since(time.Now())
+	}
 	if a.fonts == nil {
 		return
 	}
@@ -218,6 +221,9 @@ func (a *App) paintDirty() {
 // present shows the screen texture with the images, the cursor and the
 // preedit text on top of it.
 func (a *App) present() {
+	if a.stats != nil {
+		defer a.stats.presentPhase.since(time.Now())
+	}
 	if a.screenTex == nil {
 		return
 	}

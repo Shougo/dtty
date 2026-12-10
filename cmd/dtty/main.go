@@ -5,6 +5,10 @@
 //
 //	dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-e command [args...]]
 //
+// For measuring (see scripts/bench): -stats prints counts of the work
+// done when dtty exits; -cpuprofile, -memprofile and -exectrace write
+// pprof profiles and a runtime/trace execution trace.
+//
 // Settings come from $XDG_CONFIG_HOME/dtty/config.toml (see package
 // config); -font and -term override the file.
 package main
@@ -30,6 +34,10 @@ func main() {
 	trace := flag.Bool("trace", false, "print startup steps to stderr")
 	exec := flag.Bool("e", false, "run the remaining arguments as the command")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	stats := flag.Bool("stats", false, "print counts of the work done to stderr on exit")
+	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile (pprof) to this file")
+	memProfile := flag.String("memprofile", "", "write a heap profile (pprof) to this file on exit")
+	execTrace := flag.String("exectrace", "", "write an execution trace (go tool trace) to this file")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: dtty [options] [-e command [args...]]\n")
 		flag.PrintDefaults()
@@ -94,7 +102,22 @@ func main() {
 	if *trace {
 		opt.Trace = os.Stderr
 	}
-	if err := gui.Run(opt); err != nil {
+	if *stats {
+		opt.Stats = os.Stderr
+	}
+	stop, err := startProfiles(*cpuProfile, *execTrace)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dtty:", err)
+		os.Exit(2)
+	}
+	err = gui.Run(opt)
+	stop()
+	if *memProfile != "" {
+		if err := writeHeapProfile(*memProfile); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty:", err)
+		}
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty:", err)
 		os.Exit(1)
 	}

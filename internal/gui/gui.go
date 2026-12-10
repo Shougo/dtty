@@ -70,6 +70,10 @@ type Options struct {
 	Trace io.Writer
 	// Start is when the process started, for the trace.
 	Start time.Time
+	// Stats receives, when dtty exits, counts of the work done (bytes
+	// of output, time spent parsing, copying cells, painting and
+	// presenting, cgo calls), or nil.
+	Stats io.Writer
 }
 
 // App is the running terminal window. Everything is owned by the main
@@ -141,6 +145,7 @@ type App struct {
 
 	trace      io.Writer
 	traceStart time.Time
+	stats      *stats // nil unless Options.Stats is set
 }
 
 // mark writes a startup step to the trace.
@@ -177,6 +182,10 @@ func Run(opt Options) error {
 	a.mouse.reported = map[vt.MouseButton]bool{}
 	if a.traceStart.IsZero() {
 		a.traceStart = time.Now()
+	}
+	if opt.Stats != nil {
+		a.stats = newStats()
+		defer a.stats.report(opt.Stats)
 	}
 	// The program starts first, in parallel with fontconfig and SDL: a
 	// shell reads its startup files while the window is being created. It
@@ -502,7 +511,14 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 	for {
 		select {
 		case data := <-a.output:
-			a.term.Write(data)
+			if a.stats != nil {
+				t := time.Now()
+				a.term.Write(data)
+				a.stats.write.since(t)
+				a.stats.output(len(data))
+			} else {
+				a.term.Write(data)
+			}
 			fed = true
 			if !a.gotOutput {
 				a.gotOutput = true
@@ -531,7 +547,14 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 func (a *App) terminalChanged() {
 	oldCursor := a.scr.Cursor
 	a.animate()
+	var t time.Time
+	if a.stats != nil {
+		t = time.Now()
+	}
 	changed, err := a.term.Sync(a.scr)
+	if a.stats != nil {
+		a.stats.sync.since(t)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty:", err)
 		return
