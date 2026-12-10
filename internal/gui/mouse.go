@@ -184,14 +184,14 @@ func (a *App) endSelection(x, y float64) {
 	a.terminalChanged()
 }
 
-// edgeY moves a pointer at the top or bottom edge of the window to just
-// outside it, so that dragging a selection there scrolls. SDL clamps the
-// pointer to the window on Wayland (it cannot capture the mouse there),
-// so a drag past the edge reports y = 0 or the last pixel row, never a
-// position outside, and libghostty's autoscroll, which starts outside
-// the window, would never start.
+// edgeY moves a pointer within half a row of the top or bottom edge of
+// the window to just outside it, so that dragging a selection there
+// scrolls. libghostty's autoscroll starts only outside the window, and a
+// window touching the screen's edge (as tiled windows do) cannot have
+// the pointer outside it on that side. The inner half of the edge rows
+// can still be selected without scrolling.
 func (a *App) edgeY(y float64) float64 {
-	edge := float64(max(2, a.fonts.CellH/4))
+	edge := float64(max(2, a.fonts.CellH/2))
 	switch {
 	case y < edge:
 		return -1
