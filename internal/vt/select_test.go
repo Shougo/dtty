@@ -224,3 +224,34 @@ func TestSelectDragScroll(t *testing.T) {
 		t.Errorf("SelectionText = %q", text)
 	}
 }
+
+// Dragging past the top edge asks for autoscroll, and each tick moves
+// the viewport up and extends the selection.
+func TestAutoscroll(t *testing.T) {
+	vt := newTerm(t, nil)
+	s := screen.New(1, 1)
+	for i := range 10 {
+		vt.Write([]byte("line" + string(rune('0'+i)) + "\r\n"))
+	}
+	vt.Write([]byte("last"))
+	vt.Sync(s)
+	start := vt.ViewportOffset()
+	vt.SelectPress(2, 70, 0, geom)
+	vt.SelectDrag(2, -1, false, geom)
+	if got := vt.Autoscroll(); got != -1 {
+		t.Fatalf("Autoscroll = %d after dragging above the window, want -1", got)
+	}
+	for range 2 {
+		if err := vt.AutoscrollTick(2, -1, false, geom); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := vt.ViewportOffset(); got >= start {
+		t.Errorf("viewport offset %d, was %d: no scroll", got, start)
+	}
+	vt.Sync(s)
+	text, _, _ := vt.SelectionText()
+	if want := s.Text(0); len(text) < len(want) || text[:len(want)] != want {
+		t.Errorf("selection %q does not start at the top row %q", text, want)
+	}
+}

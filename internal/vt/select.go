@@ -204,10 +204,31 @@ func (vt *Terminal) Autoscroll() int {
 	return 0
 }
 
-// AutoscrollTick scrolls the viewport one step while the pointer is held
-// past the grid's edge, extending the selection. Call it periodically
-// while Autoscroll is not 0.
+// AutoscrollTick scrolls the viewport one row while the pointer is held
+// past the grid's edge and extends the selection to the row that
+// scrolled in. Call it periodically while Autoscroll is not 0.
+//
+// libghostty's tick event extends the selection; whether it also moves
+// the viewport is not documented, so the viewport is scrolled here when
+// the tick left it where it was.
 func (vt *Terminal) AutoscrollTick(x, y float64, rect bool, g Geometry) error {
+	dir := vt.Autoscroll()
+	before := vt.ViewportOffset()
+	if err := vt.tick(x, y, rect, g); err != nil {
+		return err
+	}
+	vt.sel.changed = true
+	if dir == 0 || vt.ViewportOffset() != before {
+		return nil
+	}
+	if err := vt.t.ScrollViewportDelta(dir); err != nil {
+		return err
+	}
+	return vt.tick(x, y, rect, g)
+}
+
+// tick sends one autoscroll tick to the selection gesture.
+func (vt *Terminal) tick(x, y float64, rect bool, g Geometry) error {
 	col, row := g.Cell(x, y)
 	e := vt.sel.tick
 	if err := e.SetPosition(ghostty.SurfacePosition{X: x, Y: y}); err != nil {
@@ -223,14 +244,20 @@ func (vt *Terminal) AutoscrollTick(x, y float64, rect bool, g Geometry) error {
 		return err
 	}
 	sel, err := vt.sel.gesture.Event(vt.t, e)
-	if err != nil {
+	if err != nil || sel == nil {
 		return err
 	}
-	vt.sel.changed = true // the viewport moved
-	if sel == nil {
-		return nil
-	}
 	return vt.apply(sel)
+}
+
+// ViewportOffset returns how many rows from the top of the scrollback
+// the viewport starts (-1 if unknown).
+func (vt *Terminal) ViewportOffset() int {
+	sb, err := vt.t.Scrollbar()
+	if err != nil {
+		return -1
+	}
+	return int(sb.Offset)
 }
 
 // ClearSelection removes the selection, if any.
