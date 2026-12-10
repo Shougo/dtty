@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	dtty [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-e command [args...]]
+//	dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-e command [args...]]
 //
 // Settings come from $XDG_CONFIG_HOME/dtty/config.toml (see package
 // config); -font and -term override the file.
@@ -29,11 +29,16 @@ func main() {
 	geometry := flag.String("geometry", "80x24", "initial size in cells, COLSxROWS")
 	trace := flag.Bool("trace", false, "print startup steps to stderr")
 	exec := flag.Bool("e", false, "run the remaining arguments as the command")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: dtty [options] [-e command [args...]]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(versionLine())
+		return
+	}
 
 	var cols, rows int
 	if _, err := fmt.Sscanf(*geometry, "%dx%d", &cols, &rows); err != nil || cols < 1 || rows < 1 {

@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Arch Linux, as in ng: it ships Go 1.26 or newer and SDL3, which
+  # go-libghostty and dtty need. libghostty-vt is built by the action in
+  # .github/actions/libghostty-vt and cached, so only the first run (and a
+  # change of its version) pays for the Zig build.
+  test:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      # xz: the Zig tarball; zstd: the cache archives.
+      - name: Install packages
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git go gcc pkgconf sdl3 freetype2 fontconfig tar xz zstd \
+            ttf-dejavu otf-ipafont xorg-fonts-type1
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tags, so that dtty -version reports them
+
+      # The workspace belongs to another user than root in the container;
+      # without this git refuses it ("dubious ownership") and go build
+      # cannot stamp the VCS information that dtty -version reports.
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: ./.github/actions/libghostty-vt
+        with:
+          system: archlinux
+
+      - name: Vet
+        run: go vet ./... && test -z "$(gofmt -l .)"
+
+      - name: Unit tests
+        run: go test -race ./...
+
+      - name: Build
+        run: |
+          go build -o dtty ./cmd/dtty
+          ./dtty -version
+          if ldd dtty | grep -q ghostty; then
+            echo "libghostty-vt is linked dynamically" >&2
+            exit 1
+          fi

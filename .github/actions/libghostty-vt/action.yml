@@ -1,0 +1,63 @@
+name: libghostty-vt
+description: >
+  Build libghostty-vt with Zig, or restore it from the cache, and point
+  pkg-config at it. libghostty-vt has no prebuilt Linux packages, and
+  building it needs one exact minor version of Zig, so CI and the
+  release build use this action and users never have to.
+
+inputs:
+  system:
+    description: >
+      The system the library is built on, such as archlinux or
+      ubuntu-22.04. It is part of the cache key: Zig builds for the
+      glibc of the host, so a library built on a newer system must not be
+      linked into a binary meant for an older one.
+    required: true
+  ghostty-ref:
+    description: Ghostty tag that libghostty-vt is built from.
+    default: vt-1.0.2
+  zig-version:
+    description: Zig version. libghostty-vt fails with other minor versions.
+    default: 0.17.1
+
+runs:
+  using: composite
+  steps:
+    - name: Restore libghostty-vt
+      id: cache
+      uses: actions/cache@v5
+      with:
+        path: ~/.local/libghostty-vt
+        key: libghostty-vt-${{ inputs.ghostty-ref }}-zig${{ inputs.zig-version }}-${{ inputs.system }}-${{ runner.arch }}
+
+    # Zig is only needed when the cache misses, which is once per
+    # ghostty-ref, Zig version and system. The action downloads Zig from
+    # community mirrors, as the Zig project asks CI to do.
+    - name: Install Zig ${{ inputs.zig-version }}
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: mlugg/setup-zig@v2
+      with:
+        version: ${{ inputs.zig-version }}
+        use-cache: false
+
+    # -Dcpu=baseline: Zig targets the CPU it runs on by default, and the
+    # cached library may be restored on a runner with an older CPU, or end
+    # up in a release binary.
+    - name: Build libghostty-vt ${{ inputs.ghostty-ref }}
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GHOSTTY_REF: ${{ inputs.ghostty-ref }}
+      run: |
+        git clone --depth 1 --branch "$GHOSTTY_REF" \
+          https://github.com/ghostty-org/ghostty "$RUNNER_TEMP/ghostty"
+        cd "$RUNNER_TEMP/ghostty"
+        zig build -Demit-lib-vt -Doptimize=ReleaseFast -Dcpu=baseline \
+          --prefix "$HOME/.local/libghostty-vt"
+
+    - name: Point pkg-config at libghostty-vt
+      shell: bash
+      run: |
+        dir="$HOME/.local/libghostty-vt/lib/pkgconfig"
+        echo "PKG_CONFIG_PATH=$dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+        PKG_CONFIG_PATH="$dir" pkg-config --modversion libghostty-vt

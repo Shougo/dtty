@@ -11,7 +11,25 @@ keeps a scrollback. There are no tabs or splits, by design.
 The window, input method and drawing code come from
 [ng](https://github.com/Shougo/ng), a small Neovim GUI by the same author.
 
+## Prebuilt binaries
+
+Each [release](https://github.com/Shougo/dtty/releases) has archives for
+Linux on x86-64 (`amd64`) and ARM64 (`arm64`), so you do not need Zig or
+libghostty-vt. libghostty-vt and SDL3 are linked in; the binary needs
+glibc 2.35 or newer (Ubuntu 22.04, Debian 12, or newer) and FreeType and
+fontconfig, which every desktop has.
+
+```sh
+tar -xzf dtty-v*-linux-amd64.tar.gz
+./dtty-v*-linux-amd64/dtty -version
+```
+
+The archives are built by `.github/workflows/release.yml` when a tag
+`v*` is pushed.
+
 ## Requirements
+
+To build from source:
 
 | Tool | Version | Used for |
 | --- | --- | --- |
@@ -67,10 +85,19 @@ time (SDL3, FreeType and fontconfig are still linked dynamically). To link
 the shared library instead, build with `-tags dynamic` and set
 `LD_LIBRARY_PATH="$HOME/.local/libghostty-vt/lib"` when running.
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs `go vet`, `gofmt`, `go test -race` and
+`go build` on Arch Linux for every push. libghostty-vt is built there by
+`.github/actions/libghostty-vt` with the versions above and cached, so
+only the first run after a version change pays for the Zig build. To move
+to another libghostty-vt or Zig, change the defaults of that action
+(`ghostty-ref`, `zig-version`) and the versions in this README together.
+
 ## Usage
 
 ```
-dtty [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e command [args...]]
+dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e command [args...]]
 ```
 
 | Option | Default | Meaning |
@@ -80,6 +107,7 @@ dtty [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e
 | `-term` | from the file | `$TERM` for the program; overrides `term` |
 | `-geometry` | `80x24` | initial size in cells |
 | `-trace` | off | print startup timings to stderr |
+| `-version` | | print the version (and the libghostty-vt linked in) and exit |
 | `-e` | `command` in the file, else `$SHELL` | run the remaining arguments instead |
 
 `xterm-ghostty` needs Ghostty's terminfo entry. If it is not installed
