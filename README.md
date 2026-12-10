@@ -233,6 +233,30 @@ protocol are not supported.
   have their own background color.
 - Animated images play.
 
+## Program status (OSC 7501)
+
+Programs can tell dtty what they are doing with the
+[program status protocol](https://www.superlogical.com/rex/docs/build/program-status)
+(OSC 7501): working (with a percentage), blocked (waiting for the
+user), done or error. libghostty-vt parses the reports and answers the
+`ESC ] 7501 ; ? ST` query; dtty keeps the records and shows them:
+
+- The window title starts with the most urgent state:
+  `[blocked: permission] `, `[error] `, `[done] `, `[working 42%] `.
+  Only the state, the kind, the percentage and a count (`×2`) are
+  shown, never text from the program.
+- When a program becomes blocked, finishes or fails while the window
+  is not focused, dtty asks the window manager for attention, as for a
+  bell (urgency hint on X11, xdg-activation on Wayland).
+- Done and error records go away when the window gets the focus or a
+  key is pressed in it. A new shell prompt (OSC 133;A) drops the
+  others.
+
+```sh
+printf '\e]7501;state=blocked:kind=permission\e\\'; sleep 5
+printf '\e]7501;state=clear\e\\'
+```
+
 ## Layout
 
 | Package | Role | From ng |
@@ -241,6 +265,7 @@ protocol are not supported.
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
 | `internal/gui` | SDL3 window, event loop, keys, input method | ported (`internal/gui`) |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
+| `internal/status` | OSC 7501 program status records and the title prefix | new |
 | `internal/screen` | cells with resolved colors, cursor, dirty rows, images | new (replaces ng's `screen`) |
 | `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
 | `internal/pty` | starts the program on a pty (standard library only) | new |

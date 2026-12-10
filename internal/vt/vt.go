@@ -15,6 +15,7 @@ import (
 	ghostty "go.mitchellh.com/libghostty"
 
 	"github.com/Shougo/dtty/internal/screen"
+	"github.com/Shougo/dtty/internal/status"
 )
 
 // Options configure New.
@@ -72,6 +73,13 @@ type Terminal struct {
 	titleChanged bool
 	bell         bool
 
+	// status are the OSC 7501 program status records (see status.go);
+	// statusChanged is set when they change, attention when a program
+	// starts needing the user.
+	status        status.Table
+	statusChanged bool
+	attention     bool
+
 	// Scratch for readRow: the cells of a row as C reads them, and
 	// their text.
 	cells cellBuf
@@ -100,6 +108,8 @@ func New(opt Options) (*Terminal, error) {
 		ghostty.WithTitleChanged(func(*ghostty.Terminal) { vt.titleChanged = true }),
 		ghostty.WithBell(func(*ghostty.Terminal) { vt.bell = true }),
 		ghostty.WithXtversion(func(*ghostty.Terminal) string { return "dtty" }),
+		ghostty.WithProgramStatus(vt.programStatus),
+		ghostty.WithSemanticPrompt(vt.semanticPrompt),
 	}
 	if opt.TermName != "" {
 		opts = append(opts, ghostty.WithTerminfoName(opt.TermName))
@@ -244,18 +254,23 @@ func (vt *Terminal) Resize(cols, rows, cellW, cellH int) error {
 	return vt.t.Resize(uint16(max(1, cols)), uint16(max(1, rows)), uint32(cellW), uint32(cellH))
 }
 
-// TakeTitle returns the window title the program set, and whether it
-// changed since the last call.
+// TakeTitle returns the window title, and whether it changed since the
+// last call: the title the program set ("dtty" before it sets one),
+// after the state of the program status records, such as
+// "[blocked: permission] title".
 func (vt *Terminal) TakeTitle() (string, bool) {
-	if !vt.titleChanged {
+	if !vt.titleChanged && !vt.statusChanged {
 		return "", false
 	}
-	vt.titleChanged = false
+	vt.titleChanged, vt.statusChanged = false, false
 	t, err := vt.t.Title()
 	if err != nil {
 		return "", false
 	}
-	return t, true
+	if t == "" {
+		t = defaultTitle
+	}
+	return vt.status.Prefix() + t, true
 }
 
 // TakeBell reports whether the program rang the bell since the last call.

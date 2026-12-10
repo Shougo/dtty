@@ -538,18 +538,26 @@ func (a *App) terminalChanged() {
 	}
 	a.updateBlink()
 	a.updatePointer()
-	if title, ok := a.term.TakeTitle(); ok {
-		t := C.CString(title)
-		C.SDL_SetWindowTitle(a.win, t)
-		C.free(unsafe.Pointer(t))
-	}
-	if a.term.TakeBell() && !a.focused {
-		// Ask the window manager for attention (urgency on X11,
-		// xdg-activation on Wayland).
+	a.updateTitle()
+	// A bell, or a program that started waiting for the user (OSC 7501
+	// blocked, done or error), asks the window manager for attention.
+	bell, attention := a.term.TakeBell(), a.term.TakeAttention()
+	if (bell || attention) && !a.focused {
+		// Urgency on X11, xdg-activation on Wayland.
 		C.SDL_FlashWindow(a.win, C.SDL_FLASH_UNTIL_FOCUSED)
 	}
 	if changed {
 		a.paintDirty()
 		a.drawn = true
+	}
+}
+
+// updateTitle sets the window title if the program changed it or its
+// status records changed.
+func (a *App) updateTitle() {
+	if title, ok := a.term.TakeTitle(); ok {
+		t := C.CString(title)
+		C.SDL_SetWindowTitle(a.win, t)
+		C.free(unsafe.Pointer(t))
 	}
 }

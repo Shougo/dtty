@@ -53,6 +53,11 @@ func (a *App) handle(e event) bool {
 		if b, err := a.term.EncodeFocus(a.focused); err == nil {
 			a.send(b)
 		}
+		if a.focused {
+			// The user has seen what finished or failed.
+			a.term.StatusSeen()
+			a.updateTitle()
+		}
 		a.updateBlink()
 		return true
 	case C.SDL_EVENT_KEY_DOWN:
@@ -122,6 +127,10 @@ func (a *App) keyDown(e event) bool {
 		// belong to it.
 		return false
 	}
+	// Typing in the window means the user has seen what finished or
+	// failed while it had the focus.
+	a.term.StatusSeen()
+	a.updateTitle()
 	a.suppressText = false
 	a.pending = nil
 	m := mods(e.mod)
