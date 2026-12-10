@@ -242,25 +242,28 @@ func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 	}
 }
 
-// padlock draws a padlock in the cell at (x, y) of size w×h: a body in
-// the lower half with a keyhole in bg, and a shackle over it. It is made
-// of rectangles so that it needs no font and scales with the cell.
+// padlock draws a padlock in the cell at (x, y) of size w×h: a body with
+// a keyhole in bg, and a shackle over it. It is made of rectangles so
+// that it needs no font and scales with the cell.
 func padlock(p Painter, x, y, w, h int, fg, bg screen.Color) {
-	t := max(1, w/7) // stroke of the shackle
-	bw := max(3, w*4/5)
-	bh := max(2, h*3/10)
+	// Three quarters of the cell high and centered in it, as Ghostty draws
+	// its lock icon (Nerd Font U+F023): the body below, the shackle above.
+	lh := max(5, h*3/4)
+	top := y + (h-lh)/2
+	t := max(1, w/6) // stroke of the shackle
+	bw := max(3, w-2*max(1, w/12))
+	bh := max(2, lh*11/20)
 	bx := x + (w-bw)/2
-	by := y + h - h/6 - bh
+	by := top + lh - bh
 	p.FillRect(bx, by, bw, bh, fg)
 
-	sw := max(3, bw*3/5)
-	sh := max(2, h/4)
+	sw := max(3, bw*2/3)
+	sh := lh - bh
 	sx := x + (w-sw)/2
-	sy := by - sh
-	p.FillRect(sx, sy, sw, t, fg)
-	p.FillRect(sx, sy, t, sh, fg)
-	p.FillRect(sx+sw-t, sy, t, sh, fg)
+	p.FillRect(sx, top, sw, t, fg)
+	p.FillRect(sx, top, t, sh, fg)
+	p.FillRect(sx+sw-t, top, t, sh, fg)
 
-	kw, kh := max(1, bw/6), max(1, bh/3)
+	kw, kh := max(1, bw/5), max(1, bh*2/5)
 	p.FillRect(x+(w-kw)/2, by+(bh-kh)/2, kw, kh, bg)
 }
