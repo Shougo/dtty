@@ -621,13 +621,30 @@ func (a *App) resetBlink() {
 // presented at once instead: under ntw the wait made a typed character
 // appear 6 ms later (7.9 ms against 1.8 ms from the key press), as the
 // key's release, arriving within the wait, started it again.
+//
+// It waits without termMu, which the reader needs for every piece of
+// output: a wake event only says that output was fed, and taking termMu
+// for it made the main thread spin against the reader (5 to 6 % of the
+// CPU time with many small writes, as the sgr and cursor benches had).
+// termMu is taken only to handle other events.
 func (a *App) coalesce(ev *C.SDL_Event) (present, closed bool) {
 	if time.Since(a.inputAt) < inputEcho {
 		return false, false
 	}
+	wakeType := uint32(C.dtty_get_wake_type())
 	deadline := time.Now().Add(maxDelay)
-	for time.Now().Before(deadline) && a.waitEvent(ev, quietMs) {
+	a.termMu.Unlock()
+	defer a.termMu.Lock()
+	for time.Now().Before(deadline) && waitSDL(ev, quietMs) {
+		if flatten(ev).typ == wakeType {
+			if a.takeOutput() {
+				return present, true
+			}
+			continue
+		}
+		a.termMu.Lock()
 		p, closed := a.drain(ev)
+		a.termMu.Unlock()
 		if closed {
 			return present, true
 		}
@@ -660,6 +677,13 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 			break
 		}
 	}
+	return present, a.takeOutput()
+}
+
+// takeOutput notes output the reader fed since the last call, to be
+// synced and painted by present, and reports whether the program has
+// exited. It does not touch the terminal, so termMu need not be held.
+func (a *App) takeOutput() (closed bool) {
 	fed := a.outputPending.Swap(false)
 	if fed && !a.gotOutput {
 		a.gotOutput = true
@@ -668,7 +692,7 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 	if !fed {
 		select {
 		case <-a.exited:
-			return present, true
+			return true
 		default:
 		}
 	}
@@ -679,7 +703,7 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 		a.termDirty = true
 		a.drawn = true
 	}
-	return present, false
+	return false
 }
 
 // waitEvent waits for an event into ev, for at most ms milliseconds
@@ -687,14 +711,18 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 // terminal meanwhile.
 func (a *App) waitEvent(ev *C.SDL_Event, ms int) bool {
 	a.termMu.Unlock()
-	var got bool
-	if ms < 0 {
-		got = C.dtty_wait(ev) != 0
-	} else {
-		got = C.dtty_wait_timeout(ev, C.int(ms)) != 0
-	}
+	got := waitSDL(ev, ms)
 	a.termMu.Lock()
 	return got
+}
+
+// waitSDL waits for an event into ev, for at most ms milliseconds (-1:
+// no limit), and reports whether one came.
+func waitSDL(ev *C.SDL_Event, ms int) bool {
+	if ms < 0 {
+		return C.dtty_wait(ev) != 0
+	}
+	return C.dtty_wait_timeout(ev, C.int(ms)) != 0
 }
 
 // terminalChanged copies the terminal state into the screen, paints the
