@@ -20,6 +20,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -79,20 +81,28 @@ type Options struct {
 }
 
 // App is the running terminal window. Everything is owned by the main
-// thread, except the output channel filled by the pty reader.
+// thread, except the terminal, which the pty reader also writes to (see
+// termMu).
 type App struct {
 	opt Options
 
 	cmd    *exec.Cmd
 	master *os.File
-	output chan []byte // program output, from the reader goroutine
-	// free holds the reader's buffers once the main thread has fed them
-	// to the terminal, so that reading allocates nothing.
-	free chan []byte
-	// feed joins the chunks waiting in output, to feed them with one
-	// call to the terminal.
-	feed   []byte
 	exited chan struct{}
+
+	// termMu guards term (and the stats of its writes). The pty reader
+	// takes it to feed each read to the terminal; the main thread holds
+	// it all the time except while it waits for events (waitEvent), so
+	// the program's output is parsed while the main thread sleeps, on
+	// another core, as Ghostty does with its IO thread.
+	termMu sync.Mutex
+	// closed is set, under termMu, once the terminal is closed: the
+	// reader stops instead of writing to it.
+	closed bool
+	// outputPending is set by the reader after it fed output and cleared
+	// by the main thread when it takes it; the reader sends a wake event
+	// only when it sets it, not for every read.
+	outputPending atomic.Bool
 
 	term *vt.Terminal
 	scr  *screen.Screen
@@ -188,13 +198,19 @@ func Run(opt Options) error {
 		glyphs:     map[*font.Glyph]rect{},
 		imageTex:   map[*screen.Bitmap]*C.SDL_Texture{},
 		focused:    true,
-		output:     make(chan []byte, outputChunks),
-		free:       make(chan []byte, outputChunks+2),
 		exited:     make(chan struct{}),
 		trace:      opt.Trace,
 		traceStart: opt.Start,
 	}
 	a.mouse.reported = map[vt.MouseButton]bool{}
+	// The main thread holds termMu except while waiting; it is released
+	// last, after the terminal is closed. The reader, which starts below,
+	// waits for it until the first wait for events.
+	a.termMu.Lock()
+	defer func() {
+		a.closed = true
+		a.termMu.Unlock()
+	}()
 	if a.traceStart.IsZero() {
 		a.traceStart = time.Now()
 	}
@@ -326,32 +342,32 @@ func (a *App) startProgram() error {
 	return nil
 }
 
-// outputChunks is how many chunks of output may wait for the main
-// thread; outputChunkSize is the most one read returns (a pty gives at
-// most a few KiB at a time).
-const (
-	outputChunks    = 16
-	outputChunkSize = 16 * 1024
-)
-
-// readOutput passes the program's output to the main thread. The channel
-// has room for a few chunks only, so a program that writes faster than
-// the screen is drawn waits instead of filling memory.
+// readOutput feeds the program's output to the terminal as it comes,
+// and wakes the main thread to show it. While the main thread holds
+// termMu (handling events, painting) the reader waits, and so does the
+// program once the pty is full, instead of filling memory.
 func (a *App) readOutput() {
-	// Every buffer is either here, in output, or with the main thread
-	// until it hands it back through free: outputChunks in the channel,
-	// one being fed, one being read into.
-	for range outputChunks + 2 {
-		a.free <- make([]byte, outputChunkSize)
-	}
+	buf := make([]byte, 64*1024)
 	for {
-		buf := <-a.free
-		n, err := a.master.Read(buf[:cap(buf)])
+		n, err := a.master.Read(buf)
 		if n > 0 {
-			a.output <- buf[:n]
-			wake()
-		} else {
-			a.free <- buf
+			a.termMu.Lock()
+			if a.closed {
+				a.termMu.Unlock()
+				return
+			}
+			if a.stats != nil {
+				t := time.Now()
+				a.term.Write(buf[:n])
+				a.stats.write.since(t)
+				a.stats.output(n)
+			} else {
+				a.term.Write(buf[:n])
+			}
+			a.termMu.Unlock()
+			if !a.outputPending.Swap(true) {
+				wake()
+			}
 		}
 		if err != nil {
 			// EIO once the program and everything it started have closed
@@ -479,9 +495,9 @@ func (a *App) nextTimer() (time.Time, bool) {
 func (a *App) wait(ev *C.SDL_Event) bool {
 	if next, ok := a.nextTimer(); ok {
 		ms := max(1, int(time.Until(next)/time.Millisecond)+1)
-		return C.dtty_wait_timeout(ev, C.int(ms)) != 0
+		return a.waitEvent(ev, ms)
 	}
-	return C.dtty_wait(ev) != 0
+	return a.waitEvent(ev, -1)
 }
 
 // updateBlink starts or stops the cursor blinking. A blinking cursor
@@ -518,7 +534,7 @@ func (a *App) resetBlink() {
 // other, for at most maxDelay, so that they are presented together.
 func (a *App) coalesce(ev *C.SDL_Event) (present, closed bool) {
 	deadline := time.Now().Add(maxDelay)
-	for time.Now().Before(deadline) && C.dtty_wait_timeout(ev, C.int(quietMs)) != 0 {
+	for time.Now().Before(deadline) && a.waitEvent(ev, quietMs) {
 		p, closed := a.drain(ev)
 		if closed {
 			return present, true
@@ -552,7 +568,11 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 			break
 		}
 	}
-	fed := a.feedOutput()
+	fed := a.outputPending.Swap(false)
+	if fed && !a.gotOutput {
+		a.gotOutput = true
+		a.mark("first program output")
+	}
 	if !fed {
 		select {
 		case <-a.exited:
@@ -570,48 +590,20 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 	return present, false
 }
 
-// feedOutput feeds every chunk of output waiting in the channel to the
-// terminal, joined into one call: a pty returns a few KiB per read, and
-// each call into libghostty-vt has its own cost. It reports whether
-// there was any.
-func (a *App) feedOutput() bool {
-	a.feed = a.feed[:0]
-	for len(a.feed) < maxFeed {
-		select {
-		case data := <-a.output:
-			a.feed = append(a.feed, data...)
-			a.free <- data
-			continue
-		default:
-		}
-		break
-	}
-	if len(a.feed) == 0 {
-		return false
-	}
-	if len(a.output) > 0 {
-		// Stopped at maxFeed: come back for the rest even if the
-		// program writes nothing more.
-		wake()
-	}
-	if a.stats != nil {
-		t := time.Now()
-		a.term.Write(a.feed)
-		a.stats.write.since(t)
-		a.stats.output(len(a.feed))
+// waitEvent waits for an event into ev, for at most ms milliseconds
+// (-1: no limit), and reports whether one came. The reader can feed the
+// terminal meanwhile.
+func (a *App) waitEvent(ev *C.SDL_Event, ms int) bool {
+	a.termMu.Unlock()
+	var got bool
+	if ms < 0 {
+		got = C.dtty_wait(ev) != 0
 	} else {
-		a.term.Write(a.feed)
+		got = C.dtty_wait_timeout(ev, C.int(ms)) != 0
 	}
-	if !a.gotOutput {
-		a.gotOutput = true
-		a.mark("first program output")
-	}
-	return true
+	a.termMu.Lock()
+	return got
 }
-
-// maxFeed bounds one feed, so that a fast program cannot hold the main
-// thread (and input) for long; the rest waits for the next drain.
-const maxFeed = 256 * 1024
 
 // terminalChanged copies the terminal state into the screen, paints the
 // rows that changed and applies the title.
