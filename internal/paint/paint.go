@@ -187,7 +187,8 @@ func cursorCell(s *screen.Screen) (row, col int) {
 }
 
 // Cursor paints the cursor over the grid. An unfocused window shows a
-// hollow block, as other terminals do.
+// hollow block, as other terminals do. During password input the cursor
+// is a padlock, focused or not, as in Ghostty.
 func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 	if !s.Cursor.Visible || s.Width == 0 || s.Height == 0 {
 		return
@@ -200,6 +201,10 @@ func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 	color := c.FG // the text color, as Ghostty does by default
 	if s.Cursor.HasColor {
 		color = s.Cursor.Color
+	}
+	if s.PasswordInput {
+		padlock(p, x, y, f.CellW, f.CellH, color, c.BG)
+		return
 	}
 	t := max(1, f.CellH/16)
 
@@ -231,4 +236,27 @@ func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 			p.DrawGlyph(g, x+g.X, y+g.Y, text)
 		}
 	}
+}
+
+// padlock draws a padlock in the cell at (x, y) of size w×h: a body in
+// the lower half with a keyhole in bg, and a shackle over it. It is made
+// of rectangles so that it needs no font and scales with the cell.
+func padlock(p Painter, x, y, w, h int, fg, bg screen.Color) {
+	t := max(1, w/7) // stroke of the shackle
+	bw := max(3, w*4/5)
+	bh := max(2, h*3/10)
+	bx := x + (w-bw)/2
+	by := y + h - h/6 - bh
+	p.FillRect(bx, by, bw, bh, fg)
+
+	sw := max(3, bw*3/5)
+	sh := max(2, h/4)
+	sx := x + (w-sw)/2
+	sy := by - sh
+	p.FillRect(sx, sy, sw, t, fg)
+	p.FillRect(sx, sy, t, sh, fg)
+	p.FillRect(sx+sw-t, sy, t, sh, fg)
+
+	kw, kh := max(1, bw/6), max(1, bh/3)
+	p.FillRect(x+(w-kw)/2, by+(bh-kh)/2, kw, kh, bg)
 }

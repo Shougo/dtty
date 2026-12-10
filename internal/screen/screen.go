@@ -82,6 +82,9 @@ type Screen struct {
 	// HasCursorText; otherwise the cell's background color is used.
 	CursorText    Color
 	HasCursorText bool
+	// PasswordInput draws the cursor as a padlock: the program is
+	// probably reading a password (see pty.PasswordInput).
+	PasswordInput bool
 
 	// Images are the images on screen, in drawing order (by layer, then
 	// by Z). ImageGen changes whenever Images is replaced.

@@ -147,6 +147,10 @@ type App struct {
 	// blinkAt is when it next changes (zero: not blinking).
 	blinkOff bool
 	blinkAt  time.Time
+	// passwordAt is when to look at the pty's mode again for password
+	// input, until passwordUntil (see watchPassword).
+	passwordAt    time.Time
+	passwordUntil time.Time
 
 	// pending is a key press waiting for its text (SDL_EVENT_TEXT_INPUT),
 	// to be encoded together.
@@ -486,6 +490,15 @@ func (a *App) timers() {
 		a.blinkAt = now.Add(cursorBlinkInterval)
 		present = true
 	}
+	if due(a.passwordAt, now) {
+		a.passwordAt = time.Time{}
+		if now.Before(a.passwordUntil) {
+			a.passwordAt = now.Add(passwordPoll)
+		}
+		if a.checkPassword() {
+			present = true
+		}
+	}
 	if due(a.animAt, now) {
 		a.animAt = time.Time{}
 		a.terminalChanged() // animates, then copies the new frames
@@ -507,7 +520,7 @@ func due(t, now time.Time) bool { return !t.IsZero() && !now.Before(t) }
 // nextTimer returns the earliest pending timer, or false for none.
 func (a *App) nextTimer() (time.Time, bool) {
 	var next time.Time
-	for _, t := range []time.Time{a.mouse.autoscrollAt, a.blinkAt, a.toastUntil, a.animAt} {
+	for _, t := range []time.Time{a.mouse.autoscrollAt, a.blinkAt, a.toastUntil, a.animAt, a.passwordAt} {
 		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
 			next = t
 		}
@@ -533,7 +546,7 @@ func (a *App) wait(ev *C.SDL_Event) bool {
 // (see resetBlink).
 func (a *App) updateBlink() {
 	c := a.scr.Cursor
-	if !a.opt.CursorBlink || !c.Blink || !c.Visible || !a.focused {
+	if !a.opt.CursorBlink || !c.Blink || !c.Visible || !a.focused || a.scr.PasswordInput {
 		if a.blinkOff {
 			a.blinkOff = false
 			a.drawn = true
@@ -544,6 +557,41 @@ func (a *App) updateBlink() {
 	if a.blinkAt.IsZero() {
 		a.blinkAt = time.Now().Add(cursorBlinkInterval)
 	}
+}
+
+// passwordPoll is how often the pty's mode is read while watching for
+// password input (Ghostty reads it every 200 ms, all the time).
+const passwordPoll = 200 * time.Millisecond
+
+// passwordWatch is how long after the last output or input the pty's
+// mode is still read. A program changes the mode around its output (the
+// prompt) or the user's input (the Enter that ends the password), so an
+// idle terminal need not wake up for it.
+const passwordWatch = 2 * time.Second
+
+// watchPassword looks at the pty's mode now, and again every
+// passwordPoll for passwordWatch. It is called on output and input.
+func (a *App) watchPassword() {
+	if a.checkPassword() {
+		a.drawn = true
+	}
+	now := time.Now()
+	a.passwordUntil = now.Add(passwordWatch)
+	if a.passwordAt.IsZero() {
+		a.passwordAt = now.Add(passwordPoll)
+	}
+}
+
+// checkPassword updates the padlock cursor from the pty's mode and
+// reports whether it changed.
+func (a *App) checkPassword() bool {
+	on := a.master != nil && pty.PasswordInput(a.master)
+	if on == a.scr.PasswordInput {
+		return false
+	}
+	a.scr.PasswordInput = on
+	a.updateBlink()
+	return true
 }
 
 // resetBlink shows the cursor again and restarts its blinking, so that
@@ -654,6 +702,7 @@ func (a *App) terminalChanged() {
 	if c := a.scr.Cursor; c.Row != oldCursor.Row || c.Col != oldCursor.Col {
 		a.resetBlink()
 	}
+	a.watchPassword()
 	a.updateBlink()
 	a.updatePointer()
 	a.updateTitle()

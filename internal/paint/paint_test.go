@@ -183,3 +183,30 @@ func TestToast(t *testing.T) {
 		t.Errorf("empty text drew %+v", r)
 	}
 }
+
+func TestCursorPadlock(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(4, 2)
+	s.Cursor = screen.Cursor{Row: 1, Col: 2, Visible: true, Shape: screen.CursorBlock}
+	s.PasswordInput = true
+	x, y := 2*f.CellW, f.CellH
+	lit := func(p *ImagePainter, px, py int) bool { return p.Img.RGBAAt(px, py).R == 0xd0 }
+	for _, focused := range []bool{true, false} {
+		p := paintAll(s, f)
+		Cursor(p, s, f, focused)
+		dump(t, "padlock", p)
+		// The body: lit at the sides of the lower part, the keyhole
+		// dark in its middle; the top corners of the cell stay dark.
+		body := y + f.CellH - f.CellH/6 - 1
+		if !lit(p, x+f.CellW/5, body) || !lit(p, x+f.CellW*4/5-1, body) {
+			t.Errorf("focused=%v: padlock body not drawn", focused)
+		}
+		if lit(p, x, y) || lit(p, x+f.CellW-1, y) {
+			t.Errorf("focused=%v: padlock fills the top corners", focused)
+		}
+		bh := max(2, f.CellH*3/10)
+		if lit(p, x+f.CellW/2, body-bh/2) {
+			t.Errorf("focused=%v: no keyhole", focused)
+		}
+	}
+}

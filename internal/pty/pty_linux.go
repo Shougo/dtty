@@ -85,3 +85,20 @@ func Start(cmd *exec.Cmd, size Size) (*os.File, error) {
 	}
 	return master, nil
 }
+
+// PasswordInput reports whether the program on the pty is probably
+// reading a password: the line discipline is in canonical (line) mode
+// with echo off, as getpass, sudo, ssh and "read -s" set it. Shells and
+// editors turn canonical mode off while they edit a line, so they do not
+// count. Ghostty and WezTerm use the same test. On Linux the master side
+// reports the slave side's termios (tty_mode_ioctl uses the linked tty).
+//
+// It cannot see a pty further away, such as one on an ssh server or in
+// tmux.
+func PasswordInput(master *os.File) bool {
+	var t syscall.Termios
+	if ioctl(master.Fd(), syscall.TCGETS, unsafe.Pointer(&t)) != nil {
+		return false
+	}
+	return t.Lflag&syscall.ICANON != 0 && t.Lflag&syscall.ECHO == 0
+}

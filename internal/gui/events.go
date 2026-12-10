@@ -98,10 +98,11 @@ func (a *App) send(b []byte) {
 
 // typed is called before input the user typed or pasted is sent: the
 // selection goes away and the cursor stops blinking for a moment, as in
-// Ghostty.
+// Ghostty, and the pty's mode is watched for password input.
 func (a *App) typed() {
 	a.clearSelection()
 	a.resetBlink()
+	a.watchPassword()
 }
 
 // keyEvent builds the vt key event for an SDL key event, without text.

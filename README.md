@@ -196,6 +196,12 @@ From a Ghostty configuration:
 | `font-feature` | none: dtty does not shape text, so no ligatures are drawn (`-dlig` is already the case) |
 | `font-thicken` | none: Ghostty applies it on macOS only |
 
+While a program reads a password (the pty is in canonical mode with
+echo off, as `sudo`, `ssh` and `read -s` set it) the cursor is drawn as
+a padlock, as in Ghostty and WezTerm. dtty can only see its own pty, so
+a password prompt on an ssh server or inside tmux shows the usual
+cursor.
+
 Colors are written `#rrggbb` or `#rgb`. Programs can still change the
 colors with OSC 4/10/11/12, and OSC 104/110/111/112 resets them to the
 values in the file.
