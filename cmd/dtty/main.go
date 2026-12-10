@@ -78,11 +78,12 @@ func main() {
 			Foreground: optColor(cfg.Colors.SelectionForeground),
 			Background: optColor(cfg.Colors.SelectionBackground),
 		},
-		CopyOnSelect: copyOnSelect(cfg.CopyOnSelect),
-		Command:      command,
-		TermName:     cfg.Term,
-		Scrollback:   cfg.Scrollback,
-		Start:        start,
+		CopyOnSelect:           copyOnSelect(cfg.CopyOnSelect),
+		HidePointerWhileTyping: cfg.MouseHideWhileTyping,
+		Command:                command,
+		TermName:               cfg.Term,
+		Scrollback:             cfg.Scrollback,
+		Start:                  start,
 	}
 	if *fontSpec != "" {
 		opt.Font, opt.FontWide = *fontSpec, ""

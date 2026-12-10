@@ -129,6 +129,7 @@ command = "zsh"          # or ["zsh", "-l"]
 term = "xterm-ghostty"
 scrollback = 10000
 copy_on_select = true    # false, or "clipboard" to copy to the clipboard too
+mouse_hide_while_typing = true
 
 [font]
 family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]  # or one string
@@ -162,6 +163,7 @@ blink = true
 | `term` | `xterm-ghostty` | `$TERM` for the program |
 | `scrollback` | `10000` | maximum scrollback lines |
 | `copy_on_select` | `true` | copy a mouse selection: `true` to the primary selection, `"clipboard"` to the primary selection and the clipboard, `false` not at all |
+| `mouse_hide_while_typing` | `true` | hide the mouse pointer when a key is typed; moving the mouse, a click, the wheel or a focus change shows it again (Ghostty's default is `false`) |
 | `font.family` | `"monospace"` | font families, first match first; fontconfig falls back for missing characters |
 | `font.wide_family` | none | families tried first for double-width characters (`'guifontwide'` in ng) |
 | `font.size` | `11` | size in points |
@@ -189,6 +191,7 @@ From a Ghostty configuration:
 | `cursor-style` | `cursor.style` |
 | `cursor-style-blink` | `cursor.blink` |
 | `copy-on-select` | `copy_on_select` |
+| `mouse-hide-while-typing` | `mouse_hide_while_typing` |
 | `selection-foreground`, `selection-background` | `colors.selection_foreground`, `colors.selection_background` |
 | `font-feature` | none: dtty does not shape text, so no ligatures are drawn (`-dlig` is already the case) |
 | `font-thicken` | none: Ghostty applies it on macOS only |

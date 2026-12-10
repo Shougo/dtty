@@ -57,6 +57,9 @@ type Options struct {
 	Selection vt.SelectionColors
 	// CopyOnSelect is where a mouse selection is copied.
 	CopyOnSelect CopyOnSelect
+	// HidePointerWhileTyping hides the mouse pointer when a key is typed,
+	// until the mouse is used again.
+	HidePointerWhileTyping bool
 	// Command is the program to run, with its arguments.
 	Command []string
 	// TermName is $TERM for the program.

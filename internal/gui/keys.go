@@ -119,6 +119,19 @@ var keys = map[C.SDL_Scancode]ghostty.Key{
 	C.SDL_SCANCODE_RGUI:   ghostty.KeyMetaRight,
 }
 
+// modifierKey holds the keys that are modifiers: pressed alone, they do
+// not hide the pointer.
+var modifierKey = map[ghostty.Key]bool{
+	ghostty.KeyControlLeft:  true,
+	ghostty.KeyShiftLeft:    true,
+	ghostty.KeyAltLeft:      true,
+	ghostty.KeyMetaLeft:     true,
+	ghostty.KeyControlRight: true,
+	ghostty.KeyShiftRight:   true,
+	ghostty.KeyAltRight:     true,
+	ghostty.KeyMetaRight:    true,
+}
+
 // mods converts SDL's modifier state.
 func mods(m uint16) vt.Mods {
 	var r vt.Mods

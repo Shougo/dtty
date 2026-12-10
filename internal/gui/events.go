@@ -45,6 +45,9 @@ func (a *App) handle(e event) bool {
 	case C.SDL_EVENT_WINDOW_EXPOSED:
 		return true
 	case C.SDL_EVENT_WINDOW_FOCUS_GAINED, C.SDL_EVENT_WINDOW_FOCUS_LOST:
+		// As Ghostty: a focus change shows the pointer; typing hides it
+		// again.
+		a.showPointer()
 		a.focused = e.typ == C.SDL_EVENT_WINDOW_FOCUS_GAINED
 		if !a.focused {
 			a.preedit = paint.Preedit{} // the input method resets on focus loss
@@ -70,10 +73,13 @@ func (a *App) handle(e event) bool {
 	case C.SDL_EVENT_TEXT_INPUT:
 		return a.commit(e)
 	case C.SDL_EVENT_MOUSE_WHEEL:
+		a.showPointer()
 		return a.wheel(e)
 	case C.SDL_EVENT_MOUSE_BUTTON_DOWN:
+		a.showPointer()
 		return a.mouseDown(e)
 	case C.SDL_EVENT_MOUSE_BUTTON_UP:
+		a.showPointer()
 		return a.mouseUp(e)
 	case C.SDL_EVENT_MOUSE_MOTION:
 		return a.mouseMotion(e)
@@ -193,6 +199,12 @@ func (a *App) sendKey(ev vt.KeyEvent) {
 		return
 	}
 	a.typed()
+	if !ev.Repeat && !modifierKey[ev.Key] {
+		// As Ghostty, only on a press: a repeat does not hide the
+		// pointer again after the mouse moved. A modifier alone (sent
+		// by the Kitty keyboard protocol) does not hide it.
+		a.hidePointer()
+	}
 	a.term.ScrollToBottom()
 	a.send(b)
 	a.terminalChanged()
@@ -229,6 +241,7 @@ func (a *App) commit(e event) bool {
 	}
 	// Text from the input method: sent as typed text.
 	a.typed()
+	a.hidePointer()
 	a.term.ScrollToBottom()
 	a.send([]byte(e.text))
 	a.terminalChanged()

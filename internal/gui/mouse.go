@@ -64,6 +64,10 @@ type mouseState struct {
 	autoscrollAt time.Time
 	// textCursor is whether the I-beam pointer is shown.
 	textCursor, cursorSet bool
+	// hidden is set while the pointer is hidden because of typing;
+	// lastX, lastY is where the last motion event put it, in points.
+	hidden       bool
+	lastX, lastY float32
 }
 
 // toPixels converts window coordinates (points) to pixels.
@@ -126,6 +130,12 @@ func (a *App) mouseDown(e event) bool {
 	if a.fonts == nil {
 		return false
 	}
+	if e.x != a.mouse.lastX || e.y != a.mouse.lastY {
+		// A motion event without motion (some compositors send one when
+		// the pointer image changes) must not show the pointer again.
+		a.mouse.lastX, a.mouse.lastY = e.x, e.y
+		a.showPointer()
+	}
 	x, y := a.toPixels(e.x, e.y)
 	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
 	m := mods(e.mod)
@@ -157,6 +167,12 @@ func (a *App) mouseDown(e event) bool {
 func (a *App) mouseUp(e event) bool {
 	if a.fonts == nil {
 		return false
+	}
+	if e.x != a.mouse.lastX || e.y != a.mouse.lastY {
+		// A motion event without motion (some compositors send one when
+		// the pointer image changes) must not show the pointer again.
+		a.mouse.lastX, a.mouse.lastY = e.x, e.y
+		a.showPointer()
 	}
 	x, y := a.toPixels(e.x, e.y)
 	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
@@ -248,6 +264,12 @@ func (a *App) mouseLeft() bool {
 func (a *App) mouseMotion(e event) bool {
 	if a.fonts == nil {
 		return false
+	}
+	if e.x != a.mouse.lastX || e.y != a.mouse.lastY {
+		// A motion event without motion (some compositors send one when
+		// the pointer image changes) must not show the pointer again.
+		a.mouse.lastX, a.mouse.lastY = e.x, e.y
+		a.showPointer()
 	}
 	x, y := a.toPixels(e.x, e.y)
 	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
@@ -421,4 +443,26 @@ func (a *App) updatePointer() {
 	}
 	a.mouse.textCursor, a.mouse.cursorSet = text, true
 	C.dtty_set_text_cursor(C.bool(text))
+}
+
+// hidePointer hides the mouse pointer while the user types, if the
+// configuration asks for it, as Ghostty's mouse-hide-while-typing does.
+// The pointer comes back when the mouse moves, a button is pressed or
+// released, the wheel turns or the focus changes. It is hidden also
+// while the program takes mouse events, as in Ghostty.
+func (a *App) hidePointer() {
+	if !a.opt.HidePointerWhileTyping || a.mouse.hidden {
+		return
+	}
+	a.mouse.hidden = true
+	C.SDL_HideCursor()
+}
+
+// showPointer shows the mouse pointer hidden by hidePointer.
+func (a *App) showPointer() {
+	if !a.mouse.hidden {
+		return
+	}
+	a.mouse.hidden = false
+	C.SDL_ShowCursor()
 }

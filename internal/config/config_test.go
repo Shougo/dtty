@@ -43,6 +43,7 @@ command = ["zsh", "-l"]
 term = "xterm-256color"
 scrollback = 500
 copy_on_select = "clipboard"
+mouse_hide_while_typing = false
 
 [font]
 family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]
@@ -102,7 +103,7 @@ func TestParsePartial(t *testing.T) {
 	if !reflect.DeepEqual(got.Font.Family, []string{"Hack"}) || got.Font.Size != DefaultFontSize ||
 		got.Term != DefaultTerm || got.Colors.Foreground.Set ||
 		!reflect.DeepEqual(got.Command, []string{"zsh", "-i"}) || got.Cursor.Style != CursorDefault ||
-		!got.Cursor.Blink || got.CopyOnSelect != CopyPrimary {
+		!got.Cursor.Blink || got.CopyOnSelect != CopyPrimary || !got.MouseHideWhileTyping {
 		t.Errorf("Parse = %+v", got)
 	}
 }
@@ -125,6 +126,7 @@ func TestParseErrors(t *testing.T) {
 		"[colors]\ncursor_text = \"x\"":          "colors.cursor_text",
 		"copy_on_select = \"primary\"":           "copy_on_select",
 		"copy_on_select = 1":                     "copy_on_select",
+		"mouse_hide_while_typing = \"yes\"":      "line 1",
 		"[colors]\nselection_background = \"x\"": "colors.selection_background",
 		"[cursor]\nblink = \"yes\"":              "blink",
 	} {

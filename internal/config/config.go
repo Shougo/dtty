@@ -12,6 +12,7 @@
 //	term = "xterm-ghostty"
 //	scrollback = 10000
 //	copy_on_select = true
+//	mouse_hide_while_typing = true
 //
 //	[font]
 //	family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]
@@ -156,9 +157,13 @@ type Config struct {
 	Scrollback uint
 	// CopyOnSelect is where a mouse selection is copied.
 	CopyOnSelect CopyOnSelect
-	Font         Font
-	Colors       Colors
-	Cursor       Cursor
+	// MouseHideWhileTyping hides the mouse pointer when a key is typed
+	// in the window, until the mouse is used again (Ghostty's
+	// mouse-hide-while-typing).
+	MouseHideWhileTyping bool
+	Font                 Font
+	Colors               Colors
+	Cursor               Cursor
 }
 
 // Default sizes and names, used when the file does not set them.
@@ -174,6 +179,8 @@ func Default() Config {
 		Term:         DefaultTerm,
 		Scrollback:   DefaultScrollback,
 		CopyOnSelect: CopyPrimary,
+		// Unlike Ghostty, whose default is false.
+		MouseHideWhileTyping: true,
 		Font: Font{
 			Family: []string{"monospace"},
 			Size:   DefaultFontSize,
@@ -220,6 +227,7 @@ type file struct {
 	Term         *string `toml:"term"`
 	Scrollback   *int64  `toml:"scrollback"`
 	CopyOnSelect any     `toml:"copy_on_select"`
+	MouseHide    *bool   `toml:"mouse_hide_while_typing"`
 	Font         struct {
 		Family     any      `toml:"family"`
 		WideFamily any      `toml:"wide_family"`
@@ -295,6 +303,9 @@ func Parse(data []byte) (Config, error) {
 		default:
 			return cfg, errors.New(`copy_on_select: want true, false or "clipboard"`)
 		}
+	}
+	if f.MouseHide != nil {
+		cfg.MouseHideWhileTyping = *f.MouseHide
 	}
 
 	if f.Font.Family != nil {
