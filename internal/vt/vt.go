@@ -71,7 +71,11 @@ type Terminal struct {
 
 	titleChanged bool
 	bell         bool
-	text         []byte // scratch for graphemes
+
+	// Scratch for readRow: the cells of a row as C reads them, and
+	// their text.
+	cells cellBuf
+	text  []byte
 
 	// Images (see images.go). imgIt is nil when libghostty was built
 	// without the Kitty graphics protocol.
@@ -272,16 +276,6 @@ func rgb(c ghostty.ColorRGB) screen.Color {
 	return screen.Color(c.R)<<16 | screen.Color(c.G)<<8 | screen.Color(c.B)
 }
 
-func resolve(sc ghostty.StyleColor, p *ghostty.Palette, def screen.Color) screen.Color {
-	switch sc.Tag {
-	case ghostty.StyleColorRGB:
-		return rgb(sc.RGB)
-	case ghostty.StyleColorPalette:
-		return rgb(p[sc.Palette])
-	}
-	return def
-}
-
 func ghosttyCursorStyle(s screen.CursorShape) ghostty.CursorStyle {
 	switch s {
 	case screen.CursorBar:
@@ -391,23 +385,19 @@ func (vt *Terminal) syncRows(s *screen.Screen, full bool, pal *ghostty.Palette) 
 		if !d && !full {
 			continue
 		}
-		if err := vt.ri.Cells(vt.rc); err != nil {
-			return err
-		}
 		sel, err := vt.ri.Selection()
 		if err != nil {
 			return err
 		}
 		row := s.Row(y)
-		for x := 0; x < len(row) && vt.rc.Next(); x++ {
-			c, err := vt.cell(s, pal)
-			if err != nil {
-				return err
+		n, err := vt.readRow(row, s, pal)
+		if err != nil {
+			return err
+		}
+		if sel != nil {
+			for x := int(sel.StartX); x <= int(sel.EndX) && x < n; x++ {
+				vt.selected(&row[x])
 			}
-			if sel != nil && x >= int(sel.StartX) && x <= int(sel.EndX) {
-				vt.selected(&c)
-			}
-			row[x] = c
 		}
 		s.MarkDirty(y)
 		if err := vt.ri.SetDirty(false); err != nil {
@@ -415,58 +405,6 @@ func (vt *Terminal) syncRows(s *screen.Screen, full bool, pal *ghostty.Palette) 
 		}
 	}
 	return nil
-}
-
-// cell reads the cell vt.rc is on.
-func (vt *Terminal) cell(s *screen.Screen, pal *ghostty.Palette) (screen.Cell, error) {
-	c := screen.Cell{Width: 1, FG: s.DefaultFG, BG: s.DefaultBG}
-	raw, err := vt.rc.Raw()
-	if err != nil {
-		return c, err
-	}
-	wide, err := raw.Wide()
-	if err != nil {
-		return c, err
-	}
-	switch wide {
-	case ghostty.CellWideWide:
-		c.Width = 2
-	case ghostty.CellWideSpacerTail:
-		c.Width = 0
-	}
-	if vt.text, err = vt.rc.AppendGraphemes(vt.text[:0]); err != nil {
-		return c, err
-	}
-	if len(vt.text) > 0 {
-		c.Text = string(vt.text)
-	}
-	if fg, err := vt.rc.FgColor(); err != nil {
-		return c, err
-	} else if fg != nil {
-		c.FG = rgb(*fg)
-	}
-	if bg, err := vt.rc.BgColor(); err != nil {
-		return c, err
-	} else if bg != nil {
-		c.BG = rgb(*bg)
-	}
-	c.SP = c.FG
-	styled, err := raw.HasStyling()
-	if err != nil || !styled {
-		return c, err
-	}
-	st, err := vt.rc.Style()
-	if err != nil {
-		return c, err
-	}
-	c.Bold, c.Italic, c.Faint = st.Bold(), st.Italic(), st.Faint()
-	c.Invisible, c.Strike, c.Overline = st.Invisible(), st.Strikethrough(), st.Overline()
-	c.Underline = underline(st.Underline())
-	c.SP = resolve(st.UnderlineColor(), pal, c.FG)
-	if st.Inverse() {
-		c.FG, c.BG = c.BG, c.FG
-	}
-	return c, nil
 }
 
 // selected gives a selected cell the selection colors.
