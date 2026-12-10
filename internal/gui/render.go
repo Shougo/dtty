@@ -91,8 +91,9 @@ func (a *App) refreshAfterResize() {
 		now.Add(33*time.Millisecond), now.Add(50*time.Millisecond))
 }
 
-// ensureScreenTexture (re)creates the texture that holds the painted grid.
-// It reports whether the texture is new and must be painted completely.
+// ensureScreenTexture (re)creates the texture that holds the painted grid
+// (in layered mode, its backgrounds). It reports whether the texture is
+// new and must be painted completely.
 func (a *App) ensureScreenTexture() bool {
 	if a.screenTex != nil && a.texW == a.pixW && a.texH == a.pixH {
 		return false
@@ -100,12 +101,34 @@ func (a *App) ensureScreenTexture() bool {
 	if a.screenTex != nil {
 		C.SDL_DestroyTexture(a.screenTex)
 	}
+	if a.textTex != nil {
+		C.SDL_DestroyTexture(a.textTex)
+		a.textTex = nil
+	}
 	a.screenTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_TARGET, C.int(max(1, a.pixW)), C.int(max(1, a.pixH)))
 	a.texW, a.texH = a.pixW, a.pixH
 	return true
 }
 
+// ensureTextTexture creates the text layer of layered mode. It reports
+// whether the texture is new and must be painted completely.
+func (a *App) ensureTextTexture() bool {
+	if a.textTex != nil {
+		return false
+	}
+	a.textTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_TARGET, C.int(max(1, a.texW)), C.int(max(1, a.texH)))
+	return true
+}
+
 // paintDirty repaints the changed rows into the screen texture.
+//
+// Most of the time the grid is painted into one texture, backgrounds
+// and text together ("flat"). Images above the text are drawn over it
+// in present. When an image goes below the text, the backgrounds and the
+// text are painted into two textures instead ("layered"), so that
+// present can draw images between them (see screen.ImageLayer); cells
+// with the default background then stay transparent in the background
+// texture, for images below the backgrounds.
 func (a *App) paintDirty() {
 	if a.fonts == nil {
 		return
@@ -114,28 +137,76 @@ func (a *App) paintDirty() {
 	if a.screenTex == nil {
 		return
 	}
+	if layered := a.scr.HasImagesBelowText(); layered != a.layered {
+		a.layered = layered
+		full = true
+		if !layered && a.textTex != nil {
+			C.SDL_DestroyTexture(a.textTex)
+			a.textTex = nil
+		}
+	}
+	if a.layered {
+		if a.ensureTextTexture() {
+			full = true
+		}
+		if a.textTex == nil {
+			a.layered = false // no texture: draw images over the text
+		}
+	}
 	if full {
 		a.scr.MarkAllDirty()
 	}
 	rows := a.scr.TakeDirty()
+	gridW := a.scr.Width * a.fonts.CellW
 	C.SDL_SetRenderTarget(a.ren, a.screenTex)
+	if a.layered && full {
+		C.dtty_clear(a.ren, 0, 0, C.int(a.texW), C.int(a.texH))
+	}
 	if full || len(rows) == a.scr.Height {
 		paint.Padding(a, a.scr, a.fonts, a.pixW, a.pixH)
 	}
 	for _, r := range rows {
-		paint.Row(a, a.scr, a.fonts, r)
+		if !a.layered {
+			paint.Row(a, a.scr, a.fonts, r)
+			continue
+		}
+		C.dtty_clear(a.ren, 0, C.int(r*a.fonts.CellH), C.int(gridW), C.int(a.fonts.CellH))
+		paint.RowBackground(a, a.scr, a.fonts, r, true)
 	}
 	a.flushGlyphs()
+	if a.layered {
+		C.SDL_SetRenderTarget(a.ren, a.textTex)
+		if full {
+			C.dtty_clear(a.ren, 0, 0, C.int(a.texW), C.int(a.texH))
+		}
+		for _, r := range rows {
+			if !full {
+				C.dtty_clear(a.ren, 0, C.int(r*a.fonts.CellH), C.int(gridW), C.int(a.fonts.CellH))
+			}
+			paint.RowText(a, a.scr, a.fonts, r)
+		}
+		a.flushGlyphs()
+	}
 	C.SDL_SetRenderTarget(a.ren, nil)
 }
 
-// present shows the screen texture with the cursor and the preedit text
-// on top of it.
+// present shows the screen texture with the images, the cursor and the
+// preedit text on top of it.
 func (a *App) present() {
 	if a.screenTex == nil {
 		return
 	}
-	C.dtty_blit(a.ren, a.screenTex, C.int(a.pixW), C.int(a.pixH))
+	a.dropUnusedImages()
+	if a.layered {
+		a.FillRect(0, 0, a.pixW, a.pixH, a.scr.DefaultBG)
+		paint.Images(a, a.scr, a.fonts, screen.ImageBelowBackground)
+		C.dtty_blit_layer(a.ren, a.screenTex, C.int(a.pixW), C.int(a.pixH), false)
+		paint.Images(a, a.scr, a.fonts, screen.ImageBelowText)
+		C.dtty_blit_layer(a.ren, a.textTex, C.int(a.pixW), C.int(a.pixH), true)
+	} else {
+		C.dtty_blit(a.ren, a.screenTex, C.int(a.pixW), C.int(a.pixH))
+	}
+	paint.Images(a, a.scr, a.fonts, screen.ImageAboveText)
 	if !a.blinkOff || a.preedit.Text != "" {
 		paint.Cursor(a, a.scr, a.fonts, a.focused)
 	}

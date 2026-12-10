@@ -5,8 +5,9 @@
 
 dtty targets both Wayland and X11. It is at an early stage: it runs your
 shell, shows its output with colors, wide characters and emoji, takes
-keyboard input (including an input method such as Fcitx 5 or IBus), and
-keeps a scrollback. There are no tabs or splits, by design.
+keyboard input (including an input method such as Fcitx 5 or IBus),
+shows images sent with the Kitty graphics protocol, and keeps a
+scrollback. There are no tabs or splits, by design.
 
 The window, input method and drawing code come from
 [ng](https://github.com/Shougo/ng), a small Neovim GUI by the same author.
@@ -213,6 +214,25 @@ clicks, drags and the wheel go to it; hold Shift to select text anyway.
 On the alternate screen of a program that did not ask for them (less,
 man), the wheel sends up and down arrow keys, three a notch.
 
+## Images
+
+dtty shows images sent with the
+[Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/)
+(for example `kitty +kitten icat picture.png`, `chafa -f kitty`, or
+image previews in yazi). libghostty-vt parses and stores them; dtty
+decodes PNG with Go's `image/png` and draws them. Sixel and the iTerm2
+protocol are not supported.
+
+- Programs can send pixels in the escape sequence, or as a file, a
+  temporary file (in the system temporary directories) or a shared
+  memory object, as in Ghostty.
+- Up to 320 MB of decoded images are kept per screen (Ghostty's
+  default).
+- The z-index decides where an image goes, as in kitty: z >= 0 above
+  the text, z < 0 below the text, z < -1073741824 also below cells that
+  have their own background color.
+- Animated images play.
+
 ## Layout
 
 | Package | Role | From ng |
@@ -220,9 +240,9 @@ man), the wheel sends up and down arrow keys, three a notch.
 | `cmd/dtty` | command line | new |
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
 | `internal/gui` | SDL3 window, event loop, keys, input method | ported (`internal/gui`) |
-| `internal/vt` | libghostty-vt terminal; copies its state into `screen`; encodes keys, pastes, focus | new |
-| `internal/screen` | cells with resolved colors, cursor, dirty rows | new (replaces ng's `screen`) |
-| `internal/paint` | draws `screen` (rows, cursor, preedit) | ported (`internal/paint`) |
+| `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
+| `internal/screen` | cells with resolved colors, cursor, dirty rows, images | new (replaces ng's `screen`) |
+| `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
 | `internal/pty` | starts the program on a pty (standard library only) | new |
 | `internal/font`, `internal/width`, `internal/atlas` | FreeType/fontconfig glyphs, character widths, glyph atlas | copied (one test format string fixed for Go 1.26 vet) |
 

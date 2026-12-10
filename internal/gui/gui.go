@@ -93,6 +93,10 @@ type App struct {
 	upload    []byte
 	verts     []C.SDL_Vertex
 	idx       []C.int
+	// textTex is the text in layered mode (see paintDirty), when
+	// screenTex holds only the backgrounds.
+	textTex *C.SDL_Texture
+	layered bool
 
 	fonts      *font.Set
 	pixW, pixH int
@@ -118,6 +122,13 @@ type App struct {
 	// suppressText drops the next text event: the key press was already
 	// sent (a Ctrl or Alt chord).
 	suppressText bool
+
+	// imageTex are the textures of the images on screen; imageGen is the
+	// screen.ImageGen they were last checked against.
+	imageTex map[*screen.Bitmap]*C.SDL_Texture
+	imageGen uint64
+	// animAt is when the next frame of an animated image is due.
+	animAt time.Time
 
 	trace      io.Writer
 	traceStart time.Time
@@ -147,6 +158,7 @@ func Run(opt Options) error {
 	a := &App{
 		opt:        opt,
 		glyphs:     map[*font.Glyph]rect{},
+		imageTex:   map[*screen.Bitmap]*C.SDL_Texture{},
 		focused:    true,
 		output:     make(chan []byte, 16),
 		exited:     make(chan struct{}),
@@ -204,6 +216,7 @@ func Run(opt Options) error {
 		return sdlError("SDL_CreateRenderer")
 	}
 	defer C.SDL_DestroyRenderer(a.ren)
+	defer a.forgetImageTextures()
 	if a.atlasTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_STATIC, atlasSize, atlasSize); a.atlasTex == nil {
 		return sdlError("atlas texture")
 	}
@@ -316,8 +329,8 @@ func (a *App) loop() error {
 const cursorBlinkInterval = 600 * time.Millisecond
 
 // timers runs what is due: repaints after a size change (see
-// refreshAfterResize), selection autoscroll, cursor blinking and the end
-// of a toast.
+// refreshAfterResize), selection autoscroll, cursor blinking, the
+// frames of animated images and the end of a toast.
 func (a *App) timers() {
 	now := time.Now()
 	present := false
@@ -338,6 +351,11 @@ func (a *App) timers() {
 		a.blinkAt = now.Add(cursorBlinkInterval)
 		present = true
 	}
+	if due(a.animAt, now) {
+		a.animAt = time.Time{}
+		a.terminalChanged() // animates, then copies the new frames
+		present = true
+	}
 	if due(a.toastUntil, now) {
 		a.toast, a.toastUntil = "", time.Time{}
 		present = true
@@ -354,7 +372,7 @@ func due(t, now time.Time) bool { return !t.IsZero() && !now.Before(t) }
 // nextTimer returns the earliest pending timer, or false for none.
 func (a *App) nextTimer() (time.Time, bool) {
 	var next time.Time
-	for _, t := range []time.Time{a.mouse.autoscrollAt, a.blinkAt, a.toastUntil} {
+	for _, t := range []time.Time{a.mouse.autoscrollAt, a.blinkAt, a.toastUntil, a.animAt} {
 		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
 			next = t
 		}
@@ -464,6 +482,7 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 // rows that changed and applies the title.
 func (a *App) terminalChanged() {
 	oldCursor := a.scr.Cursor
+	a.animate()
 	changed, err := a.term.Sync(a.scr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty:", err)

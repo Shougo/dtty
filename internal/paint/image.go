@@ -61,3 +61,26 @@ func (p *ImagePainter) DrawGlyph(g *font.Glyph, x, y int, c screen.Color) {
 		}
 	}
 }
+
+// DrawImage implements Painter, with nearest-neighbor scaling.
+func (p *ImagePainter) DrawImage(b *screen.Bitmap, src FRect, dst image.Rectangle) {
+	if dst.Empty() || b == nil {
+		return
+	}
+	sx, sy := src.W/float32(dst.Dx()), src.H/float32(dst.Dy())
+	r := dst.Intersect(p.Img.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		by := min(b.H-1, max(0, int(src.Y+(float32(y-dst.Min.Y)+0.5)*sy)))
+		for x := r.Min.X; x < r.Max.X; x++ {
+			bx := min(b.W-1, max(0, int(src.X+(float32(x-dst.Min.X)+0.5)*sx)))
+			o := (by*b.W + bx) * 4
+			a := uint32(b.Pix[o+3])
+			if a == 0 {
+				continue
+			}
+			d := p.Img.RGBAAt(x, y)
+			mix := func(s, d uint8) uint8 { return uint8((uint32(s)*a + uint32(d)*(255-a)) / 255) }
+			p.Img.SetRGBA(x, y, color.RGBA{mix(b.Pix[o], d.R), mix(b.Pix[o+1], d.G), mix(b.Pix[o+2], d.B), 0xff})
+		}
+	}
+}

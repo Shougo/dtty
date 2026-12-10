@@ -8,7 +8,9 @@
 package vt
 
 import (
+	"fmt"
 	"io"
+	"os"
 
 	ghostty "go.mitchellh.com/libghostty"
 
@@ -70,6 +72,14 @@ type Terminal struct {
 	titleChanged bool
 	bell         bool
 	text         []byte // scratch for graphemes
+
+	// Images (see images.go). imgIt is nil when libghostty was built
+	// without the Kitty graphics protocol.
+	imgIt        *ghostty.RenderStateImageIterator
+	bitmaps      map[bitmapKey]*screen.Bitmap
+	imgGen       uint64 // ImagePlacementsGeneration of s.Images
+	imgSynced    bool   // imgGen is valid
+	cellW, cellH int
 }
 
 // New creates a terminal of the given size.
@@ -139,6 +149,14 @@ func New(opt Options) (*Terminal, error) {
 			return nil, err
 		}
 	}
+	if err := vt.setupImages(); err != nil {
+		// A libghostty built without Kitty graphics: run without images.
+		fmt.Fprintln(os.Stderr, "dtty: images disabled:", err)
+		if vt.imgIt != nil {
+			vt.imgIt.Close()
+			vt.imgIt = nil
+		}
+	}
 	return vt, nil
 }
 
@@ -183,6 +201,9 @@ func (vt *Terminal) Close() {
 	if vt.mouse != nil {
 		vt.mouse.close()
 	}
+	if vt.imgIt != nil {
+		vt.imgIt.Close()
+	}
 	if vt.kev != nil {
 		vt.kev.Close()
 	}
@@ -210,8 +231,12 @@ func (vt *Terminal) Write(p []byte) (int, error) {
 }
 
 // Resize changes the grid size. cellW and cellH are the cell size in
-// pixels, for programs that ask for it (and later for images).
+// pixels, for programs that ask for it and for placing images.
 func (vt *Terminal) Resize(cols, rows, cellW, cellH int) error {
+	if cellW != vt.cellW || cellH != vt.cellH {
+		vt.cellW, vt.cellH = cellW, cellH
+		vt.imgSynced = false // the same placements move to other pixels
+	}
 	return vt.t.Resize(uint16(max(1, cols)), uint16(max(1, rows)), uint32(cellW), uint32(cellH))
 }
 
@@ -283,7 +308,7 @@ func cursorShape(s ghostty.CursorStyle) screen.CursorShape {
 
 // Sync copies the terminal's visible state into s: the rows that changed
 // since the last Sync (all rows when the size or the default colors
-// changed), the cursor and the default colors. s is resized to the
+// changed), the cursor, the default colors and the images. s is resized to the
 // terminal's size. It reports whether anything must be drawn again.
 func (vt *Terminal) Sync(s *screen.Screen) (bool, error) {
 	if err := vt.rs.Update(vt.t); err != nil {
@@ -344,10 +369,14 @@ func (vt *Terminal) Sync(s *screen.Screen) (bool, error) {
 			return false, err
 		}
 	}
+	imgChanged, err := vt.syncImages(s, false)
+	if err != nil {
+		return false, err
+	}
 	if err := vt.rs.SetDirty(ghostty.RenderStateDirtyFalse); err != nil {
 		return false, err
 	}
-	return changed, nil
+	return changed || imgChanged, nil
 }
 
 func (vt *Terminal) syncRows(s *screen.Screen, full bool, pal *ghostty.Palette) error {

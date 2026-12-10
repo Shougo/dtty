@@ -39,6 +39,11 @@ void dtty_fill(SDL_Renderer *r, int x, int y, int w, int h, Uint32 rgb);
 SDL_Texture *dtty_create_texture(SDL_Renderer *r, int access, int w, int h);
 bool dtty_update(SDL_Texture *t, int x, int y, int w, int h, const void *pix, int pitch);
 bool dtty_blit(SDL_Renderer *r, SDL_Texture *t, int w, int h);
+void dtty_clear(SDL_Renderer *r, int x, int y, int w, int h);
+bool dtty_blit_layer(SDL_Renderer *r, SDL_Texture *t, int w, int h, bool premultiplied);
+SDL_Texture *dtty_create_image(SDL_Renderer *r, int w, int h, const void *pix);
+bool dtty_draw_image(SDL_Renderer *r, SDL_Texture *t,
+	float sx, float sy, float sw, float sh, int dx, int dy, int dw, int dh);
 float dtty_pixel_density(SDL_Window *w);
 bool dtty_key_up_queued(int scancode);
 bool dtty_set_clipboard_text(const char *text, bool primary);

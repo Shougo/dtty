@@ -149,6 +149,50 @@ bool dtty_blit(SDL_Renderer *r, SDL_Texture *t, int w, int h) {
 	return ok;
 }
 
+// dtty_clear makes a rectangle of the render target transparent.
+void dtty_clear(SDL_Renderer *r, int x, int y, int w, int h) {
+	SDL_BlendMode old;
+	SDL_GetRenderDrawBlendMode(r, &old);
+	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+	SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
+	SDL_FRect rect = { (float)x, (float)y, (float)w, (float)h };
+	SDL_RenderFillRect(r, &rect);
+	SDL_SetRenderDrawBlendMode(r, old);
+}
+
+// dtty_blit_layer draws a layer texture over what is drawn: the cell
+// backgrounds (straight alpha, each texel opaque or transparent) or the
+// text (premultiplied: glyphs blended onto a transparent texture leave
+// their color multiplied by their coverage).
+bool dtty_blit_layer(SDL_Renderer *r, SDL_Texture *t, int w, int h, bool premultiplied) {
+	SDL_FRect rect = { 0, 0, (float)w, (float)h };
+	SDL_SetTextureBlendMode(t, premultiplied ? SDL_BLENDMODE_BLEND_PREMULTIPLIED : SDL_BLENDMODE_BLEND);
+	bool ok = SDL_RenderTexture(r, t, &rect, &rect);
+	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+	return ok;
+}
+
+// dtty_create_image makes a texture of an RGBA image, scaled smoothly.
+SDL_Texture *dtty_create_image(SDL_Renderer *r, int w, int h, const void *pix) {
+	SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+	if (!t)
+		return NULL;
+	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+	if (!SDL_UpdateTexture(t, NULL, pix, w * 4)) {
+		SDL_DestroyTexture(t);
+		return NULL;
+	}
+	return t;
+}
+
+bool dtty_draw_image(SDL_Renderer *r, SDL_Texture *t,
+		float sx, float sy, float sw, float sh, int dx, int dy, int dw, int dh) {
+	SDL_FRect src = { sx, sy, sw, sh };
+	SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
+	return SDL_RenderTexture(r, t, &src, &dst);
+}
+
 float dtty_pixel_density(SDL_Window *w) {
 	float d = SDL_GetWindowPixelDensity(w);
 	return d > 0 ? d : 1.0f;

@@ -34,6 +34,11 @@ func (a *App) handle(e event) bool {
 			C.SDL_DestroyTexture(a.screenTex)
 			a.screenTex = nil
 		}
+		if a.textTex != nil {
+			C.SDL_DestroyTexture(a.textTex)
+			a.textTex = nil
+		}
+		a.forgetImageTextures()
 		a.resetAtlas()
 		a.paintDirty()
 		return true

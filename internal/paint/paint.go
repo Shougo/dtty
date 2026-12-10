@@ -7,6 +7,8 @@
 package paint
 
 import (
+	"image"
+
 	"github.com/Shougo/dtty/internal/font"
 	"github.com/Shougo/dtty/internal/screen"
 )
@@ -16,6 +18,9 @@ type Painter interface {
 	FillRect(x, y, w, h int, c screen.Color)
 	// DrawGlyph blends a coverage bitmap whose top-left corner is (x, y).
 	DrawGlyph(g *font.Glyph, x, y int, c screen.Color)
+	// DrawImage draws the part src of b, scaled to fill dst. Images
+	// keep their own colors and alpha.
+	DrawImage(b *screen.Bitmap, src FRect, dst image.Rectangle)
 }
 
 func styleOf(c screen.Cell) font.Style {
@@ -39,6 +44,14 @@ func faint(c, bg screen.Color) screen.Color {
 
 // Row paints one whole grid row: backgrounds, text and decorations.
 func Row(p Painter, s *screen.Screen, f *font.Set, row int) {
+	RowBackground(p, s, f, row, false)
+	RowText(p, s, f, row)
+}
+
+// RowBackground paints the background colors of a row. With
+// skipDefault, cells with the default background color are left alone,
+// for drawing over images below the background (see screen.ImageLayer).
+func RowBackground(p Painter, s *screen.Screen, f *font.Set, row int, skipDefault bool) {
 	y := row * f.CellH
 	cells := s.Row(row)
 
@@ -52,11 +65,17 @@ func Row(p Painter, s *screen.Screen, f *font.Set, row int) {
 				continue
 			}
 		}
-		p.FillRect(start*f.CellW, y, (col-start)*f.CellW, f.CellH, runBG)
+		if !skipDefault || runBG != s.DefaultBG {
+			p.FillRect(start*f.CellW, y, (col-start)*f.CellW, f.CellH, runBG)
+		}
 		start, runBG = col, bg
 	}
+}
 
-	for col, c := range cells {
+// RowText paints the text and decorations of a row.
+func RowText(p Painter, s *screen.Screen, f *font.Set, row int) {
+	y := row * f.CellH
+	for col, c := range s.Row(row) {
 		if c.Width == 0 || c.Invisible {
 			continue
 		}
