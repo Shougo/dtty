@@ -244,6 +244,20 @@ func (a *App) wheel(e event) bool {
 	notches := int(a.mouse.wheel)
 	a.mouse.wheel -= float64(notches)
 
+	if a.mouse.selecting {
+		// Dragging a selection: the wheel scrolls the scrollback and the
+		// selection follows the pointer into what scrolled in, as in
+		// Ghostty, whatever the program asked for.
+		if notches == 0 {
+			return false
+		}
+		a.term.Scroll(-notches * wheelRows)
+		if err := a.term.SelectDrag(a.mouse.x, a.mouse.y, a.mouse.rect, a.geometry()); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty: select:", err)
+		}
+		a.terminalChanged()
+		return true
+	}
 	if a.reporting(m) {
 		btn := vt.WheelUp
 		if notches < 0 {

@@ -192,3 +192,35 @@ func TestWheelArrows(t *testing.T) {
 		t.Error("arrows with alternate scroll mode off")
 	}
 }
+
+// Scrolling while dragging extends the selection into the scrollback.
+func TestSelectDragScroll(t *testing.T) {
+	vt := newTerm(t, nil)
+	s := screen.New(1, 1)
+	for i := range 10 {
+		vt.Write([]byte("line" + string(rune('0'+i)) + "\r\n"))
+	}
+	vt.Write([]byte("last"))
+	// The viewport shows line7 line8 line9 last.
+	vt.Sync(s)
+	if got := s.Text(0); got != "line7" {
+		t.Fatalf("row 0 = %q", got)
+	}
+	vt.SelectPress(2, 70, 0, geom) // "l" of last
+	vt.SelectDrag(2, 50, false, geom)
+	vt.Scroll(-3)
+	if err := vt.SelectDrag(2, 10, false, geom); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := vt.SelectRelease(2, 10, geom); err != nil || !ok {
+		t.Fatalf("release: %v %v", ok, err)
+	}
+	vt.Sync(s)
+	if got := s.Text(0); got != "line4" {
+		t.Errorf("row 0 after scrolling = %q", got)
+	}
+	text, _, _ := vt.SelectionText()
+	if text != "line4\nline5\nline6\nline7\nline8\nline9\nl" {
+		t.Errorf("SelectionText = %q", text)
+	}
+}
