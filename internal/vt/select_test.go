@@ -78,8 +78,10 @@ func TestSelectMultiLine(t *testing.T) {
 	vt := newTerm(t, nil)
 	vt.Write([]byte("hello world\r\nsecond line"))
 	vt.SelectPress(60, 10, 0, geom) // "w" of world
-	vt.SelectDrag(55, 30, false, geom)
-	vt.SelectRelease(55, 30, geom)
+	// The cell under the pointer is selected once the pointer is past
+	// its middle, as in Ghostty: x=56 is in the right half of "d".
+	vt.SelectDrag(56, 30, false, geom)
+	vt.SelectRelease(56, 30, geom)
 	if text, _, _ := vt.SelectionText(); text != "world\nsecond" {
 		t.Errorf("SelectionText = %q", text)
 	}
@@ -206,7 +208,9 @@ func TestSelectDragScroll(t *testing.T) {
 	if got := s.Text(0); got != "line7" {
 		t.Fatalf("row 0 = %q", got)
 	}
-	vt.SelectPress(2, 70, 0, geom) // "l" of last
+	// Dragging up selects the pressed cell only when the press was in its
+	// right half, as in Ghostty.
+	vt.SelectPress(8, 70, 0, geom) // "l" of last
 	vt.SelectDrag(2, 50, false, geom)
 	vt.Scroll(-3)
 	if err := vt.SelectDrag(2, 10, false, geom); err != nil {

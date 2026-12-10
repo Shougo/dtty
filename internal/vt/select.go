@@ -208,9 +208,10 @@ func (vt *Terminal) Autoscroll() int {
 // pointer is held past the grid's edge and extends the selection to the
 // rows that scrolled in. Call it periodically while Autoscroll is not 0.
 //
-// libghostty's tick event extends the selection; whether it also moves
-// the viewport is not documented, so the viewport is scrolled here when
-// the tick left it where it was.
+// libghostty's tick event extends the selection and, as the tests show,
+// moves the viewport one row. The remaining rows are scrolled here, and
+// the selection is then extended with a drag event, which does not move
+// the viewport (a second tick would scroll one row too many).
 func (vt *Terminal) AutoscrollTick(x, y float64, rect bool, g Geometry, rows int) error {
 	dir := vt.Autoscroll()
 	before := vt.ViewportOffset()
@@ -229,7 +230,7 @@ func (vt *Terminal) AutoscrollTick(x, y float64, rect bool, g Geometry, rows int
 	if err := vt.t.ScrollViewportDelta(dir * (rows - moved)); err != nil {
 		return err
 	}
-	return vt.tick(x, y, rect, g)
+	return vt.SelectDrag(x, y, rect, g)
 }
 
 // tick sends one autoscroll tick to the selection gesture.
