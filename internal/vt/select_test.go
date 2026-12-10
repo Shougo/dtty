@@ -242,12 +242,20 @@ func TestAutoscroll(t *testing.T) {
 		t.Fatalf("Autoscroll = %d after dragging above the window, want -1", got)
 	}
 	for range 2 {
-		if err := vt.AutoscrollTick(2, -1, false, geom); err != nil {
+		if err := vt.AutoscrollTick(2, -1, false, geom, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if got := vt.ViewportOffset(); got >= start {
 		t.Errorf("viewport offset %d, was %d: no scroll", got, start)
+	}
+	// A faster tick scrolls several rows at once.
+	mid := vt.ViewportOffset()
+	if err := vt.AutoscrollTick(2, -1, false, geom, 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := vt.ViewportOffset(); mid-got != 3 {
+		t.Errorf("tick of 3 rows moved from %d to %d", mid, got)
 	}
 	vt.Sync(s)
 	text, _, _ := vt.SelectionText()

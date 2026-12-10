@@ -34,7 +34,10 @@ const (
 	toastTime = 1500 * time.Millisecond
 	// autoscrollEvery is how often the viewport scrolls while a
 	// selection is dragged past the top or bottom of the window.
-	autoscrollEvery = 50 * time.Millisecond
+	// Each tick scrolls one row, plus one for every row the pointer is
+	// past the edge zone, up to autoscrollMaxRows.
+	autoscrollEvery   = 40 * time.Millisecond
+	autoscrollMaxRows = 8
 	// wheelRows is how many rows a wheel notch scrolls (or how many
 	// arrow keys it sends on the alternate screen).
 	wheelRows = 3
@@ -42,8 +45,10 @@ const (
 
 // mouseState is the pointer state.
 type mouseState struct {
-	// x, y is the last pointer position, in pixels.
-	x, y float64
+	// x, y is the last pointer position, in pixels; during a selection
+	// drag y is moved past the edge (see edgeY), and rawY keeps where
+	// the pointer really is, for the autoscroll speed.
+	x, y, rawY float64
 	// selecting is set while the left button, pressed over the grid,
 	// drives a selection gesture.
 	selecting bool
@@ -122,7 +127,7 @@ func (a *App) mouseDown(e event) bool {
 		return false
 	}
 	x, y := a.toPixels(e.x, e.y)
-	a.mouse.x, a.mouse.y = x, y
+	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
 	m := mods(e.mod)
 	btn := sdlButton(e.button)
 	if btn == vt.MouseNone {
@@ -154,7 +159,7 @@ func (a *App) mouseUp(e event) bool {
 		return false
 	}
 	x, y := a.toPixels(e.x, e.y)
-	a.mouse.x, a.mouse.y = x, y
+	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
 	m := mods(e.mod)
 	btn := sdlButton(e.button)
 	if a.mouse.reported[btn] {
@@ -201,6 +206,22 @@ func (a *App) edgeY(y float64) float64 {
 	return y
 }
 
+// autoscrollRows is how many rows an autoscroll tick scrolls: one
+// within the edge zone, and one more for each row the pointer is beyond
+// it (the compositor reports positions outside the window during a
+// drag), so that pulling further away scrolls faster.
+func (a *App) autoscrollRows() int {
+	edge := float64(max(2, a.fonts.CellH/2))
+	var past float64
+	switch y := a.mouse.rawY; {
+	case y < edge:
+		past = edge - y
+	case y >= float64(a.pixH)-edge:
+		past = y - (float64(a.pixH) - edge)
+	}
+	return min(autoscrollMaxRows, 1+int(past)/max(1, a.fonts.CellH))
+}
+
 // mouseLeft handles the pointer leaving the window. During a selection
 // drag the compositor may stop sending motion once the pointer is over
 // another window, so the pointer is taken to be past the nearer edge, and
@@ -229,7 +250,7 @@ func (a *App) mouseMotion(e event) bool {
 		return false
 	}
 	x, y := a.toPixels(e.x, e.y)
-	a.mouse.x, a.mouse.y = x, y
+	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
 	m := mods(e.mod)
 	if a.mouse.selecting && e.state&(1<<(C.SDL_BUTTON_LEFT-1)) == 0 {
 		// The release happened where dtty did not see it (over another
@@ -238,6 +259,7 @@ func (a *App) mouseMotion(e event) bool {
 		return true
 	}
 	if a.mouse.selecting {
+		a.mouse.rawY = y
 		y = a.edgeY(y)
 		a.mouse.y = y
 		if err := a.term.SelectDrag(x, y, a.mouse.rect, a.geometry()); err != nil {
@@ -274,7 +296,7 @@ func (a *App) autoscroll() {
 		a.mouse.autoscrollAt = time.Time{}
 		return
 	}
-	if err := a.term.AutoscrollTick(a.mouse.x, a.mouse.y, a.mouse.rect, a.geometry()); err != nil {
+	if err := a.term.AutoscrollTick(a.mouse.x, a.mouse.y, a.mouse.rect, a.geometry(), a.autoscrollRows()); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty: select:", err)
 	}
 	a.mouse.autoscrollAt = time.Time{}

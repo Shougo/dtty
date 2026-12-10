@@ -204,24 +204,29 @@ func (vt *Terminal) Autoscroll() int {
 	return 0
 }
 
-// AutoscrollTick scrolls the viewport one row while the pointer is held
-// past the grid's edge and extends the selection to the row that
-// scrolled in. Call it periodically while Autoscroll is not 0.
+// AutoscrollTick scrolls the viewport rows rows (at least one) while the
+// pointer is held past the grid's edge and extends the selection to the
+// rows that scrolled in. Call it periodically while Autoscroll is not 0.
 //
 // libghostty's tick event extends the selection; whether it also moves
 // the viewport is not documented, so the viewport is scrolled here when
 // the tick left it where it was.
-func (vt *Terminal) AutoscrollTick(x, y float64, rect bool, g Geometry) error {
+func (vt *Terminal) AutoscrollTick(x, y float64, rect bool, g Geometry, rows int) error {
 	dir := vt.Autoscroll()
 	before := vt.ViewportOffset()
 	if err := vt.tick(x, y, rect, g); err != nil {
 		return err
 	}
 	vt.sel.changed = true
-	if dir == 0 || vt.ViewportOffset() != before {
+	moved := vt.ViewportOffset() - before
+	if moved < 0 {
+		moved = -moved
+	}
+	rows = max(rows, 1)
+	if dir == 0 || moved >= rows {
 		return nil
 	}
-	if err := vt.t.ScrollViewportDelta(dir); err != nil {
+	if err := vt.t.ScrollViewportDelta(dir * (rows - moved)); err != nil {
 		return err
 	}
 	return vt.tick(x, y, rect, g)
