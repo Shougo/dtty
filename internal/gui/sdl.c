@@ -34,13 +34,19 @@ void dtty_flatten(const SDL_Event *e, dtty_event *o) {
 		o->x = e->button.x;
 		o->y = e->button.y;
 		o->button = e->button.button;
+		// Mouse events carry no modifiers; these are the current ones.
+		o->mod = SDL_GetModState();
 		break;
 	case SDL_EVENT_MOUSE_MOTION:
 		o->x = e->motion.x;
 		o->y = e->motion.y;
 		o->state = e->motion.state;
+		o->mod = SDL_GetModState();
 		break;
 	case SDL_EVENT_MOUSE_WHEEL:
+		o->mouse_x = e->wheel.mouse_x;
+		o->mouse_y = e->wheel.mouse_y;
+		o->mod = SDL_GetModState();
 		o->x = e->wheel.x;
 		o->y = e->wheel.y;
 		if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
@@ -172,4 +178,22 @@ char *dtty_primary_selection_text(void) {
 	if (!SDL_HasPrimarySelectionText())
 		return NULL;
 	return SDL_GetPrimarySelectionText();
+}
+
+// Sets the clipboard, or the primary selection, to text.
+bool dtty_set_clipboard_text(const char *text, bool primary) {
+	return primary ? SDL_SetPrimarySelectionText(text) : SDL_SetClipboardText(text);
+}
+
+// Shows the text cursor (I-beam) over the grid, or the default arrow
+// while a program takes mouse events.
+void dtty_set_text_cursor(bool text) {
+	static SDL_Cursor *ibeam, *arrow;
+	if (!ibeam)
+		ibeam = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+	if (!arrow)
+		arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+	SDL_Cursor *c = text ? ibeam : arrow;
+	if (c)
+		SDL_SetCursor(c);
 }

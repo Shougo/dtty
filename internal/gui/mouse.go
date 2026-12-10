@@ -1,0 +1,336 @@
+package gui
+
+/*
+#include <stdlib.h>
+#include "sdl.h"
+*/
+import "C"
+
+import (
+	"fmt"
+	"os"
+	"time"
+	"unsafe"
+
+	"github.com/Shougo/dtty/internal/vt"
+)
+
+// CopyOnSelect is where a selection made with the mouse is copied.
+type CopyOnSelect int
+
+const (
+	// CopyPrimary copies to the primary selection (the default).
+	CopyPrimary CopyOnSelect = iota
+	// CopyNone copies only with Ctrl+Shift+C.
+	CopyNone
+	// CopyClipboard copies to the primary selection and the clipboard.
+	CopyClipboard
+)
+
+const (
+	// toastText and toastTime are the message shown when a selection is
+	// copied to the clipboard, and for how long.
+	toastText = "Copied to clipboard"
+	toastTime = 1500 * time.Millisecond
+	// autoscrollEvery is how often the viewport scrolls while a
+	// selection is dragged past the top or bottom of the window.
+	autoscrollEvery = 50 * time.Millisecond
+	// wheelRows is how many rows a wheel notch scrolls (or how many
+	// arrow keys it sends on the alternate screen).
+	wheelRows = 3
+)
+
+// mouseState is the pointer state.
+type mouseState struct {
+	// x, y is the last pointer position, in pixels.
+	x, y float64
+	// selecting is set while the left button, pressed over the grid,
+	// drives a selection gesture.
+	selecting bool
+	// rect asks for a rectangular selection (Ctrl+Alt held at press).
+	rect bool
+	// reported holds the buttons whose press went to the program, so
+	// that their release goes there too.
+	reported map[vt.MouseButton]bool
+	// wheel accumulates fractional wheel amounts (touchpads).
+	wheel float64
+	// autoscrollAt is when to scroll the selection next; zero when not
+	// autoscrolling.
+	autoscrollAt time.Time
+	// textCursor is whether the I-beam pointer is shown.
+	textCursor, cursorSet bool
+}
+
+// toPixels converts window coordinates (points) to pixels.
+func (a *App) toPixels(x, y float32) (float64, float64) {
+	d := float64(C.dtty_pixel_density(a.win))
+	return float64(x) * d, float64(y) * d
+}
+
+func (a *App) geometry() vt.Geometry {
+	return vt.Geometry{
+		Cols: a.scr.Width, Rows: a.scr.Height,
+		CellW: a.fonts.CellW, CellH: a.fonts.CellH,
+		PixW: a.pixW, PixH: a.pixH,
+	}
+}
+
+func sdlButton(b int) vt.MouseButton {
+	switch b {
+	case C.SDL_BUTTON_LEFT:
+		return vt.MouseLeft
+	case C.SDL_BUTTON_MIDDLE:
+		return vt.MouseMiddle
+	case C.SDL_BUTTON_RIGHT:
+		return vt.MouseRight
+	}
+	return vt.MouseNone
+}
+
+// heldButton returns the button reported with motion events: the first
+// one held, in the order xterm checks them.
+func heldButton(state uint32) vt.MouseButton {
+	switch {
+	case state&(1<<(C.SDL_BUTTON_LEFT-1)) != 0:
+		return vt.MouseLeft
+	case state&(1<<(C.SDL_BUTTON_MIDDLE-1)) != 0:
+		return vt.MouseMiddle
+	case state&(1<<(C.SDL_BUTTON_RIGHT-1)) != 0:
+		return vt.MouseRight
+	}
+	return vt.MouseNone
+}
+
+// reporting reports whether mouse events go to the program: it asked
+// for them and Shift is not held (Shift selects text anyway, as in
+// xterm and Ghostty).
+func (a *App) reporting(m vt.Mods) bool {
+	return m&vt.ModShift == 0 && a.term.MouseTracking()
+}
+
+func (a *App) sendMouse(e vt.MouseEvent) {
+	b, err := a.term.EncodeMouse(e, a.geometry())
+	if err == nil {
+		a.send(b)
+	}
+}
+
+// mouseDown handles a button press and reports whether the window needs
+// to be presented again.
+func (a *App) mouseDown(e event) bool {
+	if a.fonts == nil {
+		return false
+	}
+	x, y := a.toPixels(e.x, e.y)
+	a.mouse.x, a.mouse.y = x, y
+	m := mods(e.mod)
+	btn := sdlButton(e.button)
+	if btn == vt.MouseNone {
+		return false
+	}
+	if a.reporting(m) {
+		a.mouse.reported[btn] = true
+		a.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: btn, Mods: m, X: x, Y: y})
+		return false
+	}
+	switch btn {
+	case vt.MouseLeft:
+		a.mouse.selecting = true
+		a.mouse.rect = m&vt.ModCtrl != 0 && m&vt.ModAlt != 0
+		if err := a.term.SelectPress(x, y, e.timestamp, a.geometry()); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty: select:", err)
+		}
+		a.terminalChanged()
+		return true
+	case vt.MouseMiddle:
+		a.paste(C.dtty_primary_selection_text())
+	}
+	return false
+}
+
+// mouseUp handles a button release.
+func (a *App) mouseUp(e event) bool {
+	if a.fonts == nil {
+		return false
+	}
+	x, y := a.toPixels(e.x, e.y)
+	a.mouse.x, a.mouse.y = x, y
+	m := mods(e.mod)
+	btn := sdlButton(e.button)
+	if a.mouse.reported[btn] {
+		delete(a.mouse.reported, btn)
+		a.sendMouse(vt.MouseEvent{Action: vt.MouseRelease, Button: btn, Mods: m, X: x, Y: y})
+		return false
+	}
+	if btn != vt.MouseLeft || !a.mouse.selecting {
+		return false
+	}
+	a.mouse.selecting = false
+	a.mouse.autoscrollAt = time.Time{}
+	selected, err := a.term.SelectRelease(x, y, a.geometry())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dtty: select:", err)
+	}
+	if selected {
+		a.copyOnSelect()
+	}
+	a.terminalChanged()
+	return true
+}
+
+// mouseMotion handles pointer motion: it extends a selection being
+// dragged, or reports the motion to the program.
+func (a *App) mouseMotion(e event) bool {
+	if a.fonts == nil {
+		return false
+	}
+	x, y := a.toPixels(e.x, e.y)
+	a.mouse.x, a.mouse.y = x, y
+	m := mods(e.mod)
+	if a.mouse.selecting {
+		if err := a.term.SelectDrag(x, y, a.mouse.rect, a.geometry()); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty: select:", err)
+		}
+		a.updateAutoscroll()
+		a.terminalChanged()
+		return true
+	}
+	if a.reporting(m) {
+		// The encoder drops motion the program did not ask for (all
+		// motion, or only with a button held) and motion within a cell.
+		a.sendMouse(vt.MouseEvent{Action: vt.MouseMotion, Button: heldButton(e.state),
+			Mods: m, X: x, Y: y, AnyPressed: e.state != 0})
+	}
+	return false
+}
+
+// updateAutoscroll starts or stops scrolling while a selection is
+// dragged past the top or bottom of the grid.
+func (a *App) updateAutoscroll() {
+	if a.term.Autoscroll() == 0 {
+		a.mouse.autoscrollAt = time.Time{}
+		return
+	}
+	if a.mouse.autoscrollAt.IsZero() {
+		a.mouse.autoscrollAt = time.Now().Add(autoscrollEvery)
+	}
+}
+
+// autoscroll scrolls one step and extends the selection.
+func (a *App) autoscroll() {
+	if !a.mouse.selecting {
+		a.mouse.autoscrollAt = time.Time{}
+		return
+	}
+	if err := a.term.AutoscrollTick(a.mouse.x, a.mouse.y, a.mouse.rect, a.geometry()); err != nil {
+		fmt.Fprintln(os.Stderr, "dtty: select:", err)
+	}
+	a.mouse.autoscrollAt = time.Time{}
+	a.updateAutoscroll()
+	a.terminalChanged()
+	a.drawn = true
+}
+
+// wheel scrolls: the program gets wheel events if it asked for mouse
+// events; on the alternate screen the wheel sends arrow keys (less,
+// man); otherwise it scrolls the scrollback, three rows a notch.
+func (a *App) wheel(e event) bool {
+	if a.fonts == nil {
+		return false
+	}
+	x, y := a.toPixels(e.mouseX, e.mouseY)
+	m := mods(e.mod)
+	a.mouse.wheel += float64(e.y)
+	notches := int(a.mouse.wheel)
+	a.mouse.wheel -= float64(notches)
+
+	if a.reporting(m) {
+		btn := vt.WheelUp
+		if notches < 0 {
+			btn, notches = vt.WheelDown, -notches
+		}
+		for range notches {
+			a.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: btn, Mods: m, X: x, Y: y})
+		}
+		switch {
+		case e.x > 0:
+			a.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: vt.WheelRight, Mods: m, X: x, Y: y})
+		case e.x < 0:
+			a.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: vt.WheelLeft, Mods: m, X: x, Y: y})
+		}
+		return false
+	}
+	if notches == 0 {
+		return false
+	}
+	if m&vt.ModShift == 0 && a.term.WheelSendsArrows() {
+		// Wheel up (positive) moves up.
+		if b, err := a.term.EncodeArrows(-notches * wheelRows); err == nil {
+			a.term.ScrollToBottom()
+			a.send(b)
+		}
+		return false
+	}
+	a.scrollBy(-notches * wheelRows)
+	return true
+}
+
+// copyOnSelect copies a selection just made with the mouse, as the
+// configuration says.
+func (a *App) copyOnSelect() {
+	switch a.opt.CopyOnSelect {
+	case CopyPrimary:
+		a.copySelection(true, false)
+	case CopyClipboard:
+		a.copySelection(true, true)
+	}
+}
+
+// copySelection copies the selected text to the primary selection and/or
+// the clipboard. A copy to the clipboard shows a toast; one to the
+// primary selection alone (which every drag makes) does not.
+func (a *App) copySelection(primary, clipboard bool) bool {
+	text, ok, err := a.term.SelectionText()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dtty: copy:", err)
+	}
+	if !ok || text == "" {
+		return false
+	}
+	ct := C.CString(text)
+	defer C.free(unsafe.Pointer(ct))
+	if primary {
+		C.dtty_set_clipboard_text(ct, true)
+	}
+	if clipboard && bool(C.dtty_set_clipboard_text(ct, false)) {
+		a.showToast(toastText)
+	}
+	return true
+}
+
+// showToast shows a message over the window for toastTime.
+func (a *App) showToast(text string) {
+	a.toast = text
+	a.toastUntil = time.Now().Add(toastTime)
+	a.drawn = true
+}
+
+// clearSelection removes the selection when the user types, as Ghostty
+// does.
+func (a *App) clearSelection() {
+	if a.mouse.selecting || !a.term.HasSelection() {
+		return
+	}
+	a.term.ClearSelection()
+}
+
+// updatePointer shows the I-beam over the grid, or the arrow while the
+// program takes mouse events.
+func (a *App) updatePointer() {
+	text := !a.term.MouseTracking()
+	if a.mouse.cursorSet && text == a.mouse.textCursor {
+		return
+	}
+	a.mouse.textCursor, a.mouse.cursorSet = text, true
+	C.dtty_set_text_cursor(C.bool(text))
+}

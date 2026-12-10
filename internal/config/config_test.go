@@ -42,6 +42,7 @@ func TestParseFull(t *testing.T) {
 command = ["zsh", "-l"]
 term = "xterm-256color"
 scrollback = 500
+copy_on_select = "clipboard"
 
 [font]
 family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]
@@ -54,19 +55,23 @@ foreground = "#c0caf5"
 background = "#1a1b26"
 cursor = "#fff"
 cursor_text = "#2c2c2c"
+selection_foreground = "#111111"
+selection_background = "#eeeeee"
 palette = ["#000000", "#ff0000"]
 
 [cursor]
 style = "bar"
+blink = false
 `
 	got, err := Parse([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Config{
-		Command:    []string{"zsh", "-l"},
-		Term:       "xterm-256color",
-		Scrollback: 500,
+		Command:      []string{"zsh", "-l"},
+		Term:         "xterm-256color",
+		Scrollback:   500,
+		CopyOnSelect: CopyClipboard,
 		Font: Font{
 			Family:     []string{"JetBrains Mono", "Noto Sans Mono CJK JP"},
 			WideFamily: []string{"Noto Sans Mono CJK JP"},
@@ -74,13 +79,15 @@ style = "bar"
 			Linespace:  2,
 		},
 		Colors: Colors{
-			Foreground: OptColor{0xc0caf5, true},
-			Background: OptColor{0x1a1b26, true},
-			Cursor:     OptColor{0xffffff, true},
-			CursorText: OptColor{0x2c2c2c, true},
-			Palette:    []Color{0x000000, 0xff0000},
+			Foreground:          OptColor{0xc0caf5, true},
+			Background:          OptColor{0x1a1b26, true},
+			Cursor:              OptColor{0xffffff, true},
+			CursorText:          OptColor{0x2c2c2c, true},
+			SelectionForeground: OptColor{0x111111, true},
+			SelectionBackground: OptColor{0xeeeeee, true},
+			Palette:             []Color{0x000000, 0xff0000},
 		},
-		Cursor: Cursor{Style: CursorBar},
+		Cursor: Cursor{Style: CursorBar, Blink: false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse = %+v\nwant    %+v", got, want)
@@ -94,27 +101,32 @@ func TestParsePartial(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Font.Family, []string{"Hack"}) || got.Font.Size != DefaultFontSize ||
 		got.Term != DefaultTerm || got.Colors.Foreground.Set ||
-		!reflect.DeepEqual(got.Command, []string{"zsh", "-i"}) || got.Cursor.Style != CursorDefault {
+		!reflect.DeepEqual(got.Command, []string{"zsh", "-i"}) || got.Cursor.Style != CursorDefault ||
+		!got.Cursor.Blink || got.CopyOnSelect != CopyPrimary {
 		t.Errorf("Parse = %+v", got)
 	}
 }
 
 func TestParseErrors(t *testing.T) {
 	for src, want := range map[string]string{
-		`termm = "x"`:                       "termm",
-		"[colors]\nforground = \"#000\"":    "forground",
-		"[colors]\nforeground = \"blue\"":   "colors.foreground",
-		"[colors]\npalette = [\"#000\", 1]": "",
-		"[font]\nsize = 0":                  "font.size",
-		"[font]\nfamily = 3":                "font.family",
-		"[font]\nfamily = [\"a\", 3]":       "font.family[1]",
-		`term = ""`:                         "term",
-		"scrollback = -1":                   "scrollback",
-		"term = ":                           "line 1",
-		`command = "  "`:                    "command",
-		"command = [1]":                     "command[0]",
-		"[cursor]\nstyle = \"beam\"":        "cursor.style",
-		"[colors]\ncursor_text = \"x\"":     "colors.cursor_text",
+		`termm = "x"`:                            "termm",
+		"[colors]\nforground = \"#000\"":         "forground",
+		"[colors]\nforeground = \"blue\"":        "colors.foreground",
+		"[colors]\npalette = [\"#000\", 1]":      "",
+		"[font]\nsize = 0":                       "font.size",
+		"[font]\nfamily = 3":                     "font.family",
+		"[font]\nfamily = [\"a\", 3]":            "font.family[1]",
+		`term = ""`:                              "term",
+		"scrollback = -1":                        "scrollback",
+		"term = ":                                "line 1",
+		`command = "  "`:                         "command",
+		"command = [1]":                          "command[0]",
+		"[cursor]\nstyle = \"beam\"":             "cursor.style",
+		"[colors]\ncursor_text = \"x\"":          "colors.cursor_text",
+		"copy_on_select = \"primary\"":           "copy_on_select",
+		"copy_on_select = 1":                     "copy_on_select",
+		"[colors]\nselection_background = \"x\"": "colors.selection_background",
+		"[cursor]\nblink = \"yes\"":              "blink",
 	} {
 		_, err := Parse([]byte(src))
 		if err == nil {
@@ -166,6 +178,19 @@ func TestGUIFont(t *testing.T) {
 	} {
 		if got := GUIFont(c.fam, c.size); got != c.want {
 			t.Errorf("GUIFont(%q, %v) = %q; want %q", c.fam, c.size, got, c.want)
+		}
+	}
+}
+
+func TestCopyOnSelect(t *testing.T) {
+	for src, want := range map[string]CopyOnSelect{
+		"copy_on_select = true":        CopyPrimary,
+		"copy_on_select = false":       CopyNone,
+		`copy_on_select = "clipboard"`: CopyClipboard,
+	} {
+		got, err := Parse([]byte(src))
+		if err != nil || got.CopyOnSelect != want {
+			t.Errorf("Parse(%q).CopyOnSelect = %q, %v; want %q", src, got.CopyOnSelect, err, want)
 		}
 	}
 }

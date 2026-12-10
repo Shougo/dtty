@@ -35,7 +35,12 @@ type event struct {
 	scan      int
 	text      string
 	x, y      float32
-	button    int
+	// SDL_EVENT_MOUSE_WHEEL: the pointer position (x and y are the
+	// scroll amounts).
+	mouseX, mouseY float32
+	button         int
+	state          uint32 // SDL_EVENT_MOUSE_MOTION: buttons held
+	timestamp      time.Duration
 	// SDL_EVENT_TEXT_EDITING
 	editStart, editLength int
 }
@@ -57,6 +62,10 @@ func flatten(e *C.SDL_Event) event {
 		x:          float32(o.x),
 		y:          float32(o.y),
 		button:     int(o.button),
+		mouseX:     float32(o.mouse_x),
+		mouseY:     float32(o.mouse_y),
+		state:      uint32(o.state),
+		timestamp:  time.Duration(o.timestamp),
 	}
 	if ev.typ == C.SDL_EVENT_TEXT_INPUT || ev.typ == C.SDL_EVENT_TEXT_EDITING {
 		if p := C.dtty_event_text(e); p != nil {

@@ -50,6 +50,13 @@ type Options struct {
 	CursorText *screen.Color
 	// CursorStyle is the default cursor shape, or nil for a block.
 	CursorStyle *screen.CursorShape
+	// CursorBlink is whether the cursor blinks, unless a program asks
+	// for a steady one.
+	CursorBlink bool
+	// Selection are the colors of selected text.
+	Selection vt.SelectionColors
+	// CopyOnSelect is where a mouse selection is copied.
+	CopyOnSelect CopyOnSelect
 	// Command is the program to run, with its arguments.
 	Command []string
 	// TermName is $TERM for the program.
@@ -96,6 +103,15 @@ type App struct {
 	refreshAt  []time.Time // when to repaint again after a size change
 	presented  bool
 
+	mouse mouseState
+	// toast is a message shown over the window until toastUntil.
+	toast      string
+	toastUntil time.Time
+	// blinkOff is set while a blinking cursor is in its hidden phase;
+	// blinkAt is when it next changes (zero: not blinking).
+	blinkOff bool
+	blinkAt  time.Time
+
 	// pending is a key press waiting for its text (SDL_EVENT_TEXT_INPUT),
 	// to be encoded together.
 	pending *vt.KeyEvent
@@ -137,6 +153,7 @@ func Run(opt Options) error {
 		trace:      opt.Trace,
 		traceStart: opt.Start,
 	}
+	a.mouse.reported = map[vt.MouseButton]bool{}
 	if a.traceStart.IsZero() {
 		a.traceStart = time.Now()
 	}
@@ -157,6 +174,8 @@ func Run(opt Options) error {
 		Scrollback:  opt.Scrollback,
 		Colors:      opt.Colors,
 		CursorStyle: opt.CursorStyle,
+		CursorBlink: &opt.CursorBlink,
+		Selection:   opt.Selection,
 	})
 	if err != nil {
 		return err
@@ -292,27 +311,98 @@ func (a *App) loop() error {
 	}
 }
 
-// timers repaints again after a size change; see refreshAfterResize.
+// cursorBlinkInterval is how long a blinking cursor stays shown, then
+// hidden (Ghostty and GTK use 600 ms).
+const cursorBlinkInterval = 600 * time.Millisecond
+
+// timers runs what is due: repaints after a size change (see
+// refreshAfterResize), selection autoscroll, cursor blinking and the end
+// of a toast.
 func (a *App) timers() {
-	if len(a.refreshAt) == 0 || time.Now().Before(a.refreshAt[0]) {
-		return
+	now := time.Now()
+	present := false
+	if len(a.refreshAt) > 0 && !now.Before(a.refreshAt[0]) {
+		for len(a.refreshAt) > 0 && !now.Before(a.refreshAt[0]) {
+			a.refreshAt = a.refreshAt[1:]
+		}
+		a.scr.MarkAllDirty()
+		a.paintDirty()
+		present = true
 	}
-	for len(a.refreshAt) > 0 && !time.Now().Before(a.refreshAt[0]) {
-		a.refreshAt = a.refreshAt[1:]
+	if due(a.mouse.autoscrollAt, now) {
+		a.autoscroll()
+		present = true
 	}
-	a.scr.MarkAllDirty()
-	a.paintDirty()
-	a.present()
+	if due(a.blinkAt, now) {
+		a.blinkOff = !a.blinkOff
+		a.blinkAt = now.Add(cursorBlinkInterval)
+		present = true
+	}
+	if due(a.toastUntil, now) {
+		a.toast, a.toastUntil = "", time.Time{}
+		present = true
+	}
+	if present {
+		a.drawn = false
+		a.present()
+	}
+}
+
+// due reports whether the timer t is set and has expired.
+func due(t, now time.Time) bool { return !t.IsZero() && !now.Before(t) }
+
+// nextTimer returns the earliest pending timer, or false for none.
+func (a *App) nextTimer() (time.Time, bool) {
+	var next time.Time
+	for _, t := range []time.Time{a.mouse.autoscrollAt, a.blinkAt, a.toastUntil} {
+		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
+			next = t
+		}
+	}
+	if len(a.refreshAt) > 0 && (next.IsZero() || a.refreshAt[0].Before(next)) {
+		next = a.refreshAt[0]
+	}
+	return next, !next.IsZero()
 }
 
 // wait waits for the next event into ev, or until the next timer is due
 // (false).
 func (a *App) wait(ev *C.SDL_Event) bool {
-	if len(a.refreshAt) > 0 {
-		ms := max(1, int(time.Until(a.refreshAt[0])/time.Millisecond)+1)
+	if next, ok := a.nextTimer(); ok {
+		ms := max(1, int(time.Until(next)/time.Millisecond)+1)
 		return C.dtty_wait_timeout(ev, C.int(ms)) != 0
 	}
 	return C.dtty_wait(ev) != 0
+}
+
+// updateBlink starts or stops the cursor blinking. A blinking cursor
+// blinks only in a focused window; input restarts it in its shown phase
+// (see resetBlink).
+func (a *App) updateBlink() {
+	c := a.scr.Cursor
+	if !c.Blink || !c.Visible || !a.focused {
+		if a.blinkOff {
+			a.blinkOff = false
+			a.drawn = true
+		}
+		a.blinkAt = time.Time{}
+		return
+	}
+	if a.blinkAt.IsZero() {
+		a.blinkAt = time.Now().Add(cursorBlinkInterval)
+	}
+}
+
+// resetBlink shows the cursor again and restarts its blinking, so that
+// it stays visible while the user types or the cursor moves.
+func (a *App) resetBlink() {
+	if a.blinkOff {
+		a.blinkOff = false
+		a.drawn = true
+	}
+	if !a.blinkAt.IsZero() {
+		a.blinkAt = time.Now().Add(cursorBlinkInterval)
+	}
 }
 
 // coalesce handles the events that follow a paint within quietMs of each
@@ -373,11 +463,17 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 // terminalChanged copies the terminal state into the screen, paints the
 // rows that changed and applies the title.
 func (a *App) terminalChanged() {
+	oldCursor := a.scr.Cursor
 	changed, err := a.term.Sync(a.scr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty:", err)
 		return
 	}
+	if c := a.scr.Cursor; c.Row != oldCursor.Row || c.Col != oldCursor.Col {
+		a.resetBlink()
+	}
+	a.updateBlink()
+	a.updatePointer()
 	if title, ok := a.term.TakeTitle(); ok {
 		t := C.CString(title)
 		C.SDL_SetWindowTitle(a.win, t)

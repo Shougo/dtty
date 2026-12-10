@@ -30,6 +30,18 @@ type Options struct {
 	// CursorStyle is the default cursor shape (DECSCUSR 0 returns to it),
 	// or nil for libghostty's default, a block.
 	CursorStyle *screen.CursorShape
+	// CursorBlink is whether the cursor blinks by default (DECSCUSR 0
+	// returns to it), or nil for libghostty's default, steady.
+	CursorBlink *bool
+	// Selection are the colors of selected text.
+	Selection SelectionColors
+}
+
+// SelectionColors are the colors of selected cells. A nil color swaps
+// the cell's foreground and background instead, as Ghostty does by
+// default.
+type SelectionColors struct {
+	Foreground, Background *screen.Color
 }
 
 // Colors are default colors. A nil color keeps libghostty's default.
@@ -51,6 +63,10 @@ type Terminal struct {
 	kev *ghostty.KeyEvent
 	out io.Writer
 
+	sel      *selection
+	mouse    *mouse
+	selColor SelectionColors
+
 	titleChanged bool
 	bell         bool
 	text         []byte // scratch for graphemes
@@ -58,7 +74,7 @@ type Terminal struct {
 
 // New creates a terminal of the given size.
 func New(opt Options) (*Terminal, error) {
-	vt := &Terminal{out: opt.Out}
+	vt := &Terminal{out: opt.Out, selColor: opt.Selection}
 	opts := []ghostty.TerminalOption{
 		ghostty.WithSize(uint16(opt.Cols), uint16(opt.Rows)),
 		ghostty.WithMaxScrollbackLines(opt.Scrollback),
@@ -98,6 +114,14 @@ func New(opt Options) (*Terminal, error) {
 		vt.Close()
 		return nil, err
 	}
+	if vt.sel, err = newSelection(); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	if vt.mouse, err = newMouse(); err != nil {
+		vt.Close()
+		return nil, err
+	}
 	if err := vt.setColors(opt.Colors); err != nil {
 		vt.Close()
 		return nil, err
@@ -105,6 +129,12 @@ func New(opt Options) (*Terminal, error) {
 	if opt.CursorStyle != nil {
 		st := ghosttyCursorStyle(*opt.CursorStyle)
 		if err := vt.t.SetDefaultCursorStyle(&st); err != nil {
+			vt.Close()
+			return nil, err
+		}
+	}
+	if opt.CursorBlink != nil {
+		if err := vt.t.SetDefaultCursorBlink(opt.CursorBlink); err != nil {
 			vt.Close()
 			return nil, err
 		}
@@ -147,6 +177,12 @@ func (vt *Terminal) setColors(c Colors) error {
 
 // Close frees the terminal.
 func (vt *Terminal) Close() {
+	if vt.sel != nil {
+		vt.sel.close(vt.t)
+	}
+	if vt.mouse != nil {
+		vt.mouse.close()
+	}
 	if vt.kev != nil {
 		vt.kev.Close()
 	}
@@ -269,7 +305,8 @@ func (vt *Terminal) Sync(s *screen.Screen) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	full := dirty == ghostty.RenderStateDirtyFull
+	full := dirty == ghostty.RenderStateDirtyFull || vt.sel.changed
+	vt.sel.changed = false
 	if int(cols) != s.Width || int(rows) != s.Height {
 		s.Resize(int(cols), int(rows))
 		full = true
@@ -328,11 +365,18 @@ func (vt *Terminal) syncRows(s *screen.Screen, full bool, pal *ghostty.Palette) 
 		if err := vt.ri.Cells(vt.rc); err != nil {
 			return err
 		}
+		sel, err := vt.ri.Selection()
+		if err != nil {
+			return err
+		}
 		row := s.Row(y)
 		for x := 0; x < len(row) && vt.rc.Next(); x++ {
 			c, err := vt.cell(s, pal)
 			if err != nil {
 				return err
+			}
+			if sel != nil && x >= int(sel.StartX) && x <= int(sel.EndX) {
+				vt.selected(&c)
 			}
 			row[x] = c
 		}
@@ -394,6 +438,18 @@ func (vt *Terminal) cell(s *screen.Screen, pal *ghostty.Palette) (screen.Cell, e
 		c.FG, c.BG = c.BG, c.FG
 	}
 	return c, nil
+}
+
+// selected gives a selected cell the selection colors.
+func (vt *Terminal) selected(c *screen.Cell) {
+	fg, bg := c.BG, c.FG
+	if vt.selColor.Foreground != nil {
+		fg = *vt.selColor.Foreground
+	}
+	if vt.selColor.Background != nil {
+		bg = *vt.selColor.Background
+	}
+	c.FG, c.BG, c.Faint = fg, bg, false
 }
 
 func underline(u ghostty.SGRUnderline) screen.Underline {

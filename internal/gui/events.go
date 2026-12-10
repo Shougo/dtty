@@ -48,6 +48,7 @@ func (a *App) handle(e event) bool {
 		if b, err := a.term.EncodeFocus(a.focused); err == nil {
 			a.send(b)
 		}
+		a.updateBlink()
 		return true
 	case C.SDL_EVENT_KEY_DOWN:
 		return a.keyDown(e)
@@ -61,9 +62,11 @@ func (a *App) handle(e event) bool {
 	case C.SDL_EVENT_MOUSE_WHEEL:
 		return a.wheel(e)
 	case C.SDL_EVENT_MOUSE_BUTTON_DOWN:
-		if e.button == C.SDL_BUTTON_MIDDLE {
-			a.paste(C.dtty_primary_selection_text())
-		}
+		return a.mouseDown(e)
+	case C.SDL_EVENT_MOUSE_BUTTON_UP:
+		return a.mouseUp(e)
+	case C.SDL_EVENT_MOUSE_MOTION:
+		return a.mouseMotion(e)
 	}
 	return false
 }
@@ -73,6 +76,14 @@ func (a *App) send(b []byte) {
 	if len(b) > 0 {
 		a.master.Write(b)
 	}
+}
+
+// typed is called before input the user typed or pasted is sent: the
+// selection goes away and the cursor stops blinking for a moment, as in
+// Ghostty.
+func (a *App) typed() {
+	a.clearSelection()
+	a.resetBlink()
 }
 
 // keyEvent builds the vt key event for an SDL key event, without text.
@@ -117,10 +128,11 @@ func (a *App) keyDown(e event) bool {
 		a.suppressText = true
 		return false
 	case ctrlShift && e.unshifted == 'c':
-		// Copy: nothing to copy until selection is implemented, but the
-		// key must not reach the program as ^C.
+		// Copy the selection to the clipboard. Without a selection the
+		// key does nothing: it must not reach the program as ^C.
+		a.copySelection(false, true)
 		a.suppressText = true
-		return false
+		return a.toast != ""
 	case shift && !chord && e.key == C.SDLK_PAGEUP:
 		a.scrollBy(-a.scr.Height / 2)
 		return true
@@ -164,6 +176,7 @@ func (a *App) sendKey(ev vt.KeyEvent) {
 	if err != nil || len(b) == 0 {
 		return
 	}
+	a.typed()
 	a.term.ScrollToBottom()
 	a.send(b)
 	a.terminalChanged()
@@ -199,6 +212,7 @@ func (a *App) commit(e event) bool {
 		return false
 	}
 	// Text from the input method: sent as typed text.
+	a.typed()
 	a.term.ScrollToBottom()
 	a.send([]byte(e.text))
 	a.terminalChanged()
@@ -217,22 +231,10 @@ func (a *App) paste(p *C.char) {
 	if err != nil {
 		return
 	}
+	a.typed()
 	a.term.ScrollToBottom()
 	a.send(b)
 	a.terminalChanged()
-}
-
-// wheel scrolls the scrollback by three rows a notch.
-func (a *App) wheel(e event) bool {
-	switch {
-	case e.y > 0:
-		a.scrollBy(-3)
-	case e.y < 0:
-		a.scrollBy(3)
-	default:
-		return false
-	}
-	return true
 }
 
 func (a *App) scrollBy(rows int) {

@@ -99,6 +99,7 @@ effect the next time dtty starts.
 command = "zsh"          # or ["zsh", "-l"]
 term = "xterm-ghostty"
 scrollback = 10000
+copy_on_select = true    # false, or "clipboard" to copy to the clipboard too
 
 [font]
 family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]  # or one string
@@ -111,6 +112,8 @@ foreground = "#c0caf5"
 background = "#1a1b26"
 cursor = "#c0caf5"
 cursor_text = "#1a1b26"
+# selection_foreground = "#c0caf5"   # unset: reverse the cell's colors
+# selection_background = "#33467c"
 # 0-7: black red green yellow blue magenta cyan white; 8-15: bright
 palette = [
   "#15161e", "#f7768e", "#9ece6a", "#e0af68",
@@ -121,6 +124,7 @@ palette = [
 
 [cursor]
 style = "block"          # bar, underline, block_hollow
+blink = true
 ```
 
 | Key | Default | Meaning |
@@ -128,6 +132,7 @@ style = "block"          # bar, underline, block_hollow
 | `command` | `$SHELL` | program to run: a string split at spaces (no quoting), or a list |
 | `term` | `xterm-ghostty` | `$TERM` for the program |
 | `scrollback` | `10000` | maximum scrollback lines |
+| `copy_on_select` | `true` | copy a mouse selection: `true` to the primary selection, `"clipboard"` to the primary selection and the clipboard, `false` not at all |
 | `font.family` | `"monospace"` | font families, first match first; fontconfig falls back for missing characters |
 | `font.wide_family` | none | families tried first for double-width characters (`'guifontwide'` in ng) |
 | `font.size` | `11` | size in points |
@@ -136,8 +141,11 @@ style = "block"          # bar, underline, block_hollow
 | `colors.background` | libghostty's | default background |
 | `colors.cursor` | text color under the cursor | cursor color |
 | `colors.cursor_text` | background color of the cell | text color under a block cursor |
+| `colors.selection_foreground` | background color of the cell | selected text color |
+| `colors.selection_background` | text color of the cell | selected text background |
 | `colors.palette` | libghostty's | palette entries from index 0 (16 for the ANSI colors, up to 256) |
 | `cursor.style` | `block` | cursor shape at start and after a program resets it (DECSCUSR 0) |
+| `cursor.blink` | `true` | whether the cursor blinks, unless a program asks for a steady one |
 
 From a Ghostty configuration:
 
@@ -150,6 +158,9 @@ From a Ghostty configuration:
 | `palette = N=#rrggbb` | entry N of `colors.palette` |
 | `cursor-color`, `cursor-text` | `colors.cursor`, `colors.cursor_text` |
 | `cursor-style` | `cursor.style` |
+| `cursor-style-blink` | `cursor.blink` |
+| `copy-on-select` | `copy_on_select` |
+| `selection-foreground`, `selection-background` | `colors.selection_foreground`, `colors.selection_background` |
 | `font-feature` | none: dtty does not shape text, so no ligatures are drawn (`-dlig` is already the case) |
 | `font-thicken` | none: Ghostty applies it on macOS only |
 
@@ -162,8 +173,17 @@ values in the file.
 | Key | Action |
 | --- | --- |
 | Ctrl+Shift+V, Shift+Insert | paste the clipboard |
+| Ctrl+Shift+C | copy the selection to the clipboard ("Copied to clipboard" is shown) |
+| Left drag | select (copied to the primary selection, see `copy_on_select`) |
+| Double / triple click | select a word / a line |
+| Ctrl+Alt+left drag | select a rectangle |
 | Middle click | paste the primary selection |
 | Shift+PageUp / Shift+PageDown, wheel | scroll back |
+
+When a program asks for mouse events (Vim with `mouse=a`, tmux, htop),
+clicks, drags and the wheel go to it; hold Shift to select text anyway.
+On the alternate screen of a program that did not ask for them (less,
+man), the wheel sends up and down arrow keys, three a notch.
 
 ## Layout
 

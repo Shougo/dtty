@@ -18,6 +18,7 @@ typedef struct {
 	int edit_start;  // SDL_EVENT_TEXT_EDITING: cursor, in characters
 	int edit_length; // SDL_EVENT_TEXT_EDITING: selected characters
 	float x, y;
+	float mouse_x, mouse_y; // SDL_EVENT_MOUSE_WHEEL: pointer position
 	int button;
 	Uint32 state;
 } dtty_event;
@@ -40,5 +41,7 @@ bool dtty_update(SDL_Texture *t, int x, int y, int w, int h, const void *pix, in
 bool dtty_blit(SDL_Renderer *r, SDL_Texture *t, int w, int h);
 float dtty_pixel_density(SDL_Window *w);
 bool dtty_key_up_queued(int scancode);
+bool dtty_set_clipboard_text(const char *text, bool primary);
+void dtty_set_text_cursor(bool text);
 
 #endif

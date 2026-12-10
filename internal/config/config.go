@@ -11,6 +11,7 @@
 //	command = "zsh"
 //	term = "xterm-ghostty"
 //	scrollback = 10000
+//	copy_on_select = true
 //
 //	[font]
 //	family = ["JetBrains Mono", "Noto Sans Mono CJK JP"]
@@ -21,11 +22,14 @@
 //	background = "#1a1b26"
 //	cursor = "#c0caf5"
 //	cursor_text = "#1a1b26"
+//	selection_foreground = "#c0caf5"
+//	selection_background = "#33467c"
 //	palette = ["#15161e", "#f7768e", "#9ece6a", "#e0af68",
 //	           "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6"]
 //
 //	[cursor]
 //	style = "block"
+//	blink = true
 //
 // The package has no dependency on libghostty or SDL.
 package config
@@ -98,6 +102,10 @@ type Colors struct {
 	// CursorText is the color of the text under a block cursor; unset
 	// uses the background color of the cell.
 	CursorText OptColor
+	// SelectionForeground and SelectionBackground are the colors of
+	// selected text; unset swaps the text and background colors.
+	SelectionForeground OptColor
+	SelectionBackground OptColor
 	// Palette replaces palette entries from index 0: 16 entries give the
 	// ANSI colors, up to 256 are accepted.
 	Palette []Color
@@ -119,7 +127,23 @@ const (
 // Cursor is the [cursor] table.
 type Cursor struct {
 	Style CursorStyle
+	// Blink is whether the cursor blinks unless a program asks for a
+	// steady one.
+	Blink bool
 }
+
+// CopyOnSelect is where a selection made with the mouse is copied.
+type CopyOnSelect string
+
+const (
+	// CopyNone copies only with Ctrl+Shift+C.
+	CopyNone CopyOnSelect = "false"
+	// CopyPrimary copies to the primary selection (pasted with the
+	// middle button), as X11 terminals and Ghostty do by default.
+	CopyPrimary CopyOnSelect = "true"
+	// CopyClipboard copies to the primary selection and the clipboard.
+	CopyClipboard CopyOnSelect = "clipboard"
+)
 
 // Config is the whole configuration.
 type Config struct {
@@ -130,9 +154,11 @@ type Config struct {
 	Term string
 	// Scrollback is the maximum number of scrollback lines.
 	Scrollback uint
-	Font       Font
-	Colors     Colors
-	Cursor     Cursor
+	// CopyOnSelect is where a mouse selection is copied.
+	CopyOnSelect CopyOnSelect
+	Font         Font
+	Colors       Colors
+	Cursor       Cursor
 }
 
 // Default sizes and names, used when the file does not set them.
@@ -145,12 +171,15 @@ const (
 // Default returns the built-in configuration.
 func Default() Config {
 	return Config{
-		Term:       DefaultTerm,
-		Scrollback: DefaultScrollback,
+		Term:         DefaultTerm,
+		Scrollback:   DefaultScrollback,
+		CopyOnSelect: CopyPrimary,
 		Font: Font{
 			Family: []string{"monospace"},
 			Size:   DefaultFontSize,
 		},
+		// As Ghostty: the cursor blinks unless a program asks otherwise.
+		Cursor: Cursor{Blink: true},
 	}
 }
 
@@ -187,10 +216,11 @@ func Load(path string) (Config, error) {
 // file mirrors the TOML layout. Font families accept a string or a list
 // of strings, so they are decoded as any.
 type file struct {
-	Command    any     `toml:"command"`
-	Term       *string `toml:"term"`
-	Scrollback *int64  `toml:"scrollback"`
-	Font       struct {
+	Command      any     `toml:"command"`
+	Term         *string `toml:"term"`
+	Scrollback   *int64  `toml:"scrollback"`
+	CopyOnSelect any     `toml:"copy_on_select"`
+	Font         struct {
 		Family     any      `toml:"family"`
 		WideFamily any      `toml:"wide_family"`
 		Size       *float64 `toml:"size"`
@@ -201,10 +231,13 @@ type file struct {
 		Background *string  `toml:"background"`
 		Cursor     *string  `toml:"cursor"`
 		CursorText *string  `toml:"cursor_text"`
+		SelFG      *string  `toml:"selection_foreground"`
+		SelBG      *string  `toml:"selection_background"`
 		Palette    []string `toml:"palette"`
 	} `toml:"colors"`
 	Cursor struct {
 		Style *string `toml:"style"`
+		Blink *bool   `toml:"blink"`
 	} `toml:"cursor"`
 }
 
@@ -247,6 +280,22 @@ func Parse(data []byte) (Config, error) {
 		}
 		cfg.Scrollback = uint(*f.Scrollback)
 	}
+	if f.CopyOnSelect != nil {
+		switch v := f.CopyOnSelect.(type) {
+		case bool:
+			cfg.CopyOnSelect = CopyNone
+			if v {
+				cfg.CopyOnSelect = CopyPrimary
+			}
+		case string:
+			if v != string(CopyClipboard) {
+				return cfg, fmt.Errorf("copy_on_select: %q, want true, false or \"clipboard\"", v)
+			}
+			cfg.CopyOnSelect = CopyClipboard
+		default:
+			return cfg, errors.New(`copy_on_select: want true, false or "clipboard"`)
+		}
+	}
 
 	if f.Font.Family != nil {
 		fam, err := families("font.family", f.Font.Family)
@@ -283,6 +332,8 @@ func Parse(data []byte) (Config, error) {
 		{"colors.background", f.Colors.Background, &cfg.Colors.Background},
 		{"colors.cursor", f.Colors.Cursor, &cfg.Colors.Cursor},
 		{"colors.cursor_text", f.Colors.CursorText, &cfg.Colors.CursorText},
+		{"colors.selection_foreground", f.Colors.SelFG, &cfg.Colors.SelectionForeground},
+		{"colors.selection_background", f.Colors.SelBG, &cfg.Colors.SelectionBackground},
 	} {
 		if c.in == nil {
 			continue
@@ -310,6 +361,9 @@ func Parse(data []byte) (Config, error) {
 		default:
 			return cfg, fmt.Errorf("cursor.style: %q, want block, bar, underline or block_hollow", *f.Cursor.Style)
 		}
+	}
+	if f.Cursor.Blink != nil {
+		cfg.Cursor.Blink = *f.Cursor.Blink
 	}
 	return cfg, nil
 }

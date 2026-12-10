@@ -68,10 +68,16 @@ func main() {
 		Colors:      colors(cfg.Colors),
 		CursorText:  optColor(cfg.Colors.CursorText),
 		CursorStyle: cursorStyle(cfg.Cursor.Style),
-		Command:     command,
-		TermName:    cfg.Term,
-		Scrollback:  cfg.Scrollback,
-		Start:       start,
+		CursorBlink: cfg.Cursor.Blink,
+		Selection: vt.SelectionColors{
+			Foreground: optColor(cfg.Colors.SelectionForeground),
+			Background: optColor(cfg.Colors.SelectionBackground),
+		},
+		CopyOnSelect: copyOnSelect(cfg.CopyOnSelect),
+		Command:      command,
+		TermName:     cfg.Term,
+		Scrollback:   cfg.Scrollback,
+		Start:        start,
 	}
 	if *fontSpec != "" {
 		opt.Font, opt.FontWide = *fontSpec, ""
@@ -129,6 +135,17 @@ func cursorStyle(s config.CursorStyle) *screen.CursorShape {
 		return nil
 	}
 	return &shape
+}
+
+// copyOnSelect converts copy_on_select.
+func copyOnSelect(c config.CopyOnSelect) gui.CopyOnSelect {
+	switch c {
+	case config.CopyNone:
+		return gui.CopyNone
+	case config.CopyClipboard:
+		return gui.CopyClipboard
+	}
+	return gui.CopyPrimary
 }
 
 // colors converts the [colors] table for package vt.

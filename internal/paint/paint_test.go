@@ -148,3 +148,38 @@ func TestPreeditShiftsLeftAtRightEdge(t *testing.T) {
 		t.Errorf("area %+v, want x=%d w=%d", area, 4*f.CellW, 6*f.CellW)
 	}
 }
+
+func TestToast(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(40, 10)
+	winW, winH := 40*f.CellW+3, 10*f.CellH+5
+	p := NewImagePainter(winW, winH)
+	r := Toast(p, s, f, "Copied to clipboard", winW, winH)
+	dump(t, "toast", p)
+	if r.W != 21*f.CellW || r.Y+r.H > winH || r.Y <= winH/2 {
+		t.Errorf("area %+v in %dx%d", r, winW, winH)
+	}
+	if mid := r.X + r.W/2; mid < winW/2-1 || mid > winW/2+1 {
+		t.Errorf("not centered: %+v in width %d", r, winW)
+	}
+	// The box corner has the reverse of the default colors.
+	if got := p.Img.RGBAAt(r.X+1, r.Y+1); got.R != 0xd0 {
+		t.Errorf("box corner = %v", got)
+	}
+	// Text is drawn: some pixel in the box has the text color.
+	found := false
+	for y := r.Y; y < r.Y+r.H && !found; y++ {
+		for x := r.X; x < r.X+r.W; x++ {
+			if p.Img.RGBAAt(x, y).R < 0x80 {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Error("no text drawn in the box")
+	}
+	if r := Toast(p, s, f, "", winW, winH); r != (Rect{}) {
+		t.Errorf("empty text drew %+v", r)
+	}
+}
