@@ -80,7 +80,7 @@ dtty [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e
 | `-term` | from the file | `$TERM` for the program; overrides `term` |
 | `-geometry` | `80x24` | initial size in cells |
 | `-trace` | off | print startup timings to stderr |
-| `-e` | `$SHELL` | run the remaining arguments instead of the shell |
+| `-e` | `command` in the file, else `$SHELL` | run the remaining arguments instead |
 
 `xterm-ghostty` needs Ghostty's terminfo entry. If it is not installed
 (`infocmp xterm-ghostty` fails), use `-term xterm-256color` or set
@@ -96,6 +96,7 @@ stderr, and dtty then starts with the built-in settings. Changes take
 effect the next time dtty starts.
 
 ```toml
+command = "zsh"          # or ["zsh", "-l"]
 term = "xterm-ghostty"
 scrollback = 10000
 
@@ -109,6 +110,7 @@ linespace = 0
 foreground = "#c0caf5"
 background = "#1a1b26"
 cursor = "#c0caf5"
+cursor_text = "#1a1b26"
 # 0-7: black red green yellow blue magenta cyan white; 8-15: bright
 palette = [
   "#15161e", "#f7768e", "#9ece6a", "#e0af68",
@@ -116,10 +118,14 @@ palette = [
   "#414868", "#f7768e", "#9ece6a", "#e0af68",
   "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
 ]
+
+[cursor]
+style = "block"          # bar, underline, block_hollow
 ```
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `command` | `$SHELL` | program to run: a string split at spaces (no quoting), or a list |
 | `term` | `xterm-ghostty` | `$TERM` for the program |
 | `scrollback` | `10000` | maximum scrollback lines |
 | `font.family` | `"monospace"` | font families, first match first; fontconfig falls back for missing characters |
@@ -129,7 +135,23 @@ palette = [
 | `colors.foreground` | libghostty's | default text color |
 | `colors.background` | libghostty's | default background |
 | `colors.cursor` | text color under the cursor | cursor color |
+| `colors.cursor_text` | background color of the cell | text color under a block cursor |
 | `colors.palette` | libghostty's | palette entries from index 0 (16 for the ANSI colors, up to 256) |
+| `cursor.style` | `block` | cursor shape at start and after a program resets it (DECSCUSR 0) |
+
+From a Ghostty configuration:
+
+| Ghostty | dtty |
+| --- | --- |
+| `command` | `command` |
+| `font-family` (repeated) | `font.family = [...]` |
+| `font-size` | `font.size` |
+| `foreground`, `background` | `colors.foreground`, `colors.background` |
+| `palette = N=#rrggbb` | entry N of `colors.palette` |
+| `cursor-color`, `cursor-text` | `colors.cursor`, `colors.cursor_text` |
+| `cursor-style` | `cursor.style` |
+| `font-feature` | none: dtty does not shape text, so no ligatures are drawn (`-dlig` is already the case) |
+| `font-thicken` | none: Ghostty applies it on macOS only |
 
 Colors are written `#rrggbb` or `#rgb`. Programs can still change the
 colors with OSC 4/10/11/12, and OSC 104/110/111/112 resets them to the

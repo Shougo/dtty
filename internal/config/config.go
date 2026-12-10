@@ -8,6 +8,7 @@
 //
 // Example:
 //
+//	command = "zsh"
 //	term = "xterm-ghostty"
 //	scrollback = 10000
 //
@@ -19,8 +20,12 @@
 //	foreground = "#c0caf5"
 //	background = "#1a1b26"
 //	cursor = "#c0caf5"
+//	cursor_text = "#1a1b26"
 //	palette = ["#15161e", "#f7768e", "#9ece6a", "#e0af68",
 //	           "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6"]
+//
+//	[cursor]
+//	style = "block"
 //
 // The package has no dependency on libghostty or SDL.
 package config
@@ -90,19 +95,44 @@ type Colors struct {
 	// Cursor is the cursor color; unset draws the cursor in the text
 	// color of the cell under it.
 	Cursor OptColor
+	// CursorText is the color of the text under a block cursor; unset
+	// uses the background color of the cell.
+	CursorText OptColor
 	// Palette replaces palette entries from index 0: 16 entries give the
 	// ANSI colors, up to 256 are accepted.
 	Palette []Color
 }
 
+// CursorStyle is the cursor shape the terminal starts with, and returns
+// to when a program resets it (DECSCUSR 0).
+type CursorStyle string
+
+// The cursor styles; "" keeps libghostty's default (block).
+const (
+	CursorDefault     CursorStyle = ""
+	CursorBlock       CursorStyle = "block"
+	CursorBar         CursorStyle = "bar"
+	CursorUnderline   CursorStyle = "underline"
+	CursorBlockHollow CursorStyle = "block_hollow"
+)
+
+// Cursor is the [cursor] table.
+type Cursor struct {
+	Style CursorStyle
+}
+
 // Config is the whole configuration.
 type Config struct {
+	// Command is the program to run, with its arguments; empty runs
+	// $SHELL. The -e option overrides it.
+	Command []string
 	// Term is $TERM for the program.
 	Term string
 	// Scrollback is the maximum number of scrollback lines.
 	Scrollback uint
 	Font       Font
 	Colors     Colors
+	Cursor     Cursor
 }
 
 // Default sizes and names, used when the file does not set them.
@@ -157,6 +187,7 @@ func Load(path string) (Config, error) {
 // file mirrors the TOML layout. Font families accept a string or a list
 // of strings, so they are decoded as any.
 type file struct {
+	Command    any     `toml:"command"`
 	Term       *string `toml:"term"`
 	Scrollback *int64  `toml:"scrollback"`
 	Font       struct {
@@ -169,8 +200,12 @@ type file struct {
 		Foreground *string  `toml:"foreground"`
 		Background *string  `toml:"background"`
 		Cursor     *string  `toml:"cursor"`
+		CursorText *string  `toml:"cursor_text"`
 		Palette    []string `toml:"palette"`
 	} `toml:"colors"`
+	Cursor struct {
+		Style *string `toml:"style"`
+	} `toml:"cursor"`
 }
 
 // Parse parses the contents of a configuration file. Settings it does
@@ -193,6 +228,13 @@ func Parse(data []byte) (Config, error) {
 		return cfg, err
 	}
 
+	if f.Command != nil {
+		cmd, err := command(f.Command)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Command = cmd
+	}
 	if f.Term != nil {
 		if *f.Term == "" {
 			return cfg, errors.New("term: must not be empty")
@@ -240,6 +282,7 @@ func Parse(data []byte) (Config, error) {
 		{"colors.foreground", f.Colors.Foreground, &cfg.Colors.Foreground},
 		{"colors.background", f.Colors.Background, &cfg.Colors.Background},
 		{"colors.cursor", f.Colors.Cursor, &cfg.Colors.Cursor},
+		{"colors.cursor_text", f.Colors.CursorText, &cfg.Colors.CursorText},
 	} {
 		if c.in == nil {
 			continue
@@ -260,7 +303,39 @@ func Parse(data []byte) (Config, error) {
 		}
 		cfg.Colors.Palette = append(cfg.Colors.Palette, v)
 	}
+	if f.Cursor.Style != nil {
+		switch st := CursorStyle(*f.Cursor.Style); st {
+		case CursorBlock, CursorBar, CursorUnderline, CursorBlockHollow:
+			cfg.Cursor.Style = st
+		default:
+			return cfg, fmt.Errorf("cursor.style: %q, want block, bar, underline or block_hollow", *f.Cursor.Style)
+		}
+	}
 	return cfg, nil
+}
+
+// command accepts "prog arg ..." (split at spaces, no quoting) or
+// ["prog", "arg", ...].
+func command(v any) ([]string, error) {
+	var out []string
+	switch v := v.(type) {
+	case string:
+		out = strings.Fields(v)
+	case []any:
+		for i, e := range v {
+			s, ok := e.(string)
+			if !ok {
+				return nil, fmt.Errorf("command[%d]: want a string", i)
+			}
+			out = append(out, s)
+		}
+	default:
+		return nil, errors.New("command: want a string or a list of strings")
+	}
+	if len(out) == 0 || out[0] == "" {
+		return nil, errors.New("command: must not be empty")
+	}
+	return out, nil
 }
 
 // families accepts "Name" or ["Name", ...].
@@ -290,16 +365,19 @@ func families(key string, v any) ([]string, error) {
 }
 
 // GUIFont returns families and size in the 'guifont' form that package
-// font parses: "Family One,Family Two:h11". Commas and colons in names
+// font parses: "Family One:h11,Family Two:h11". Commas and colons in names
 // are escaped. It returns "" for no families.
 func GUIFont(families []string, size float64) string {
 	if len(families) == 0 {
 		return ""
 	}
+	// Every entry gets the :h option: without one, package font reads a
+	// trailing number as GVim's size ("Courier 10" would lose its "10").
 	esc := strings.NewReplacer(",", `\,`, ":", `\:`)
+	h := ":h" + strconv.FormatFloat(size, 'f', -1, 64)
 	parts := make([]string, len(families))
 	for i, f := range families {
-		parts[i] = esc.Replace(f)
+		parts[i] = esc.Replace(f) + h
 	}
-	return strings.Join(parts, ",") + ":h" + strconv.FormatFloat(size, 'f', -1, 64)
+	return strings.Join(parts, ",")
 }

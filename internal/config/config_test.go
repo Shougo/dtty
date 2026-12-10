@@ -39,6 +39,7 @@ func TestParseEmpty(t *testing.T) {
 
 func TestParseFull(t *testing.T) {
 	src := `
+command = ["zsh", "-l"]
 term = "xterm-256color"
 scrollback = 500
 
@@ -52,13 +53,18 @@ linespace = 2
 foreground = "#c0caf5"
 background = "#1a1b26"
 cursor = "#fff"
+cursor_text = "#2c2c2c"
 palette = ["#000000", "#ff0000"]
+
+[cursor]
+style = "bar"
 `
 	got, err := Parse([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Config{
+		Command:    []string{"zsh", "-l"},
 		Term:       "xterm-256color",
 		Scrollback: 500,
 		Font: Font{
@@ -71,8 +77,10 @@ palette = ["#000000", "#ff0000"]
 			Foreground: OptColor{0xc0caf5, true},
 			Background: OptColor{0x1a1b26, true},
 			Cursor:     OptColor{0xffffff, true},
+			CursorText: OptColor{0x2c2c2c, true},
 			Palette:    []Color{0x000000, 0xff0000},
 		},
+		Cursor: Cursor{Style: CursorBar},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse = %+v\nwant    %+v", got, want)
@@ -80,12 +88,13 @@ palette = ["#000000", "#ff0000"]
 }
 
 func TestParsePartial(t *testing.T) {
-	got, err := Parse([]byte("[font]\nfamily = \"Hack\"\n"))
+	got, err := Parse([]byte("command = \"zsh  -i\"\n[font]\nfamily = \"Hack\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got.Font.Family, []string{"Hack"}) || got.Font.Size != DefaultFontSize ||
-		got.Term != DefaultTerm || got.Colors.Foreground.Set {
+		got.Term != DefaultTerm || got.Colors.Foreground.Set ||
+		!reflect.DeepEqual(got.Command, []string{"zsh", "-i"}) || got.Cursor.Style != CursorDefault {
 		t.Errorf("Parse = %+v", got)
 	}
 }
@@ -102,6 +111,10 @@ func TestParseErrors(t *testing.T) {
 		`term = ""`:                         "term",
 		"scrollback = -1":                   "scrollback",
 		"term = ":                           "line 1",
+		`command = "  "`:                    "command",
+		"command = [1]":                     "command[0]",
+		"[cursor]\nstyle = \"beam\"":        "cursor.style",
+		"[colors]\ncursor_text = \"x\"":     "colors.cursor_text",
 	} {
 		_, err := Parse([]byte(src))
 		if err == nil {
@@ -147,7 +160,8 @@ func TestGUIFont(t *testing.T) {
 	}{
 		{nil, 11, ""},
 		{[]string{"monospace"}, 11, "monospace:h11"},
-		{[]string{"A B", "C"}, 10.5, "A B,C:h10.5"},
+		{[]string{"A B", "C"}, 10.5, "A B:h10.5,C:h10.5"},
+		{[]string{"Courier 10", "Noto"}, 15, "Courier 10:h15,Noto:h15"},
 		{[]string{"Odd,Name:x"}, 9, `Odd\,Name\:x:h9`},
 	} {
 		if got := GUIFont(c.fam, c.size); got != c.want {

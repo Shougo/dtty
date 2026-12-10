@@ -78,6 +78,10 @@ type Screen struct {
 
 	Cursor               Cursor
 	DefaultFG, DefaultBG Color
+	// CursorText is the color of the text under a block cursor, if
+	// HasCursorText; otherwise the cell's background color is used.
+	CursorText    Color
+	HasCursorText bool
 }
 
 // New returns a blank screen of the given size.

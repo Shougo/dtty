@@ -205,7 +205,11 @@ func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 		g, covered := spillGlyph(s, f, row, col)
 		p.FillRect(x, y, covered*f.CellW, f.CellH, color)
 		if g != nil && !g.Empty() && !c.Invisible {
-			p.DrawGlyph(g, x+g.X, y+g.Y, c.BG)
+			text := c.BG
+			if s.HasCursorText {
+				text = s.CursorText
+			}
+			p.DrawGlyph(g, x+g.X, y+g.Y, text)
 		}
 	}
 }

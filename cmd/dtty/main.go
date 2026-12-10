@@ -45,9 +45,6 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if len(command) == 0 {
-		command = []string{loginShell()}
-	}
 
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
@@ -56,17 +53,25 @@ func main() {
 		fmt.Fprintln(os.Stderr, "dtty:", err)
 		fmt.Fprintln(os.Stderr, "dtty: using the built-in settings")
 	}
+	if len(command) == 0 {
+		command = cfg.Command
+	}
+	if len(command) == 0 {
+		command = []string{loginShell()}
+	}
 
 	opt := gui.Options{
 		Cols: cols, Rows: rows,
-		Font:       config.GUIFont(cfg.Font.Family, cfg.Font.Size),
-		FontWide:   config.GUIFont(cfg.Font.WideFamily, cfg.Font.Size),
-		Linespace:  cfg.Font.Linespace,
-		Colors:     colors(cfg.Colors),
-		Command:    command,
-		TermName:   cfg.Term,
-		Scrollback: cfg.Scrollback,
-		Start:      start,
+		Font:        config.GUIFont(cfg.Font.Family, cfg.Font.Size),
+		FontWide:    config.GUIFont(cfg.Font.WideFamily, cfg.Font.Size),
+		Linespace:   cfg.Font.Linespace,
+		Colors:      colors(cfg.Colors),
+		CursorText:  optColor(cfg.Colors.CursorText),
+		CursorStyle: cursorStyle(cfg.Cursor.Style),
+		Command:     command,
+		TermName:    cfg.Term,
+		Scrollback:  cfg.Scrollback,
+		Start:       start,
 	}
 	if *fontSpec != "" {
 		opt.Font, opt.FontWide = *fontSpec, ""
@@ -99,19 +104,39 @@ func loadConfig(path string) (config.Config, error) {
 	return config.Load(path)
 }
 
+// optColor converts a color that may be unset.
+func optColor(o config.OptColor) *screen.Color {
+	if !o.Set {
+		return nil
+	}
+	v := screen.Color(o.Color)
+	return &v
+}
+
+// cursorStyle converts cursor.style; nil keeps the default.
+func cursorStyle(s config.CursorStyle) *screen.CursorShape {
+	var shape screen.CursorShape
+	switch s {
+	case config.CursorBlock:
+		shape = screen.CursorBlock
+	case config.CursorBar:
+		shape = screen.CursorBar
+	case config.CursorUnderline:
+		shape = screen.CursorUnderline
+	case config.CursorBlockHollow:
+		shape = screen.CursorBlockHollow
+	default:
+		return nil
+	}
+	return &shape
+}
+
 // colors converts the [colors] table for package vt.
 func colors(c config.Colors) vt.Colors {
-	opt := func(o config.OptColor) *screen.Color {
-		if !o.Set {
-			return nil
-		}
-		v := screen.Color(o.Color)
-		return &v
-	}
 	out := vt.Colors{
-		Foreground: opt(c.Foreground),
-		Background: opt(c.Background),
-		Cursor:     opt(c.Cursor),
+		Foreground: optColor(c.Foreground),
+		Background: optColor(c.Background),
+		Cursor:     optColor(c.Cursor),
 	}
 	for _, p := range c.Palette {
 		out.Palette = append(out.Palette, screen.Color(p))

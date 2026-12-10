@@ -45,6 +45,11 @@ type Options struct {
 	Linespace int
 	// Colors are the default colors.
 	Colors vt.Colors
+	// CursorText is the color of the text under a block cursor, or nil
+	// for the cell's background color.
+	CursorText *screen.Color
+	// CursorStyle is the default cursor shape, or nil for a block.
+	CursorStyle *screen.CursorShape
 	// Command is the program to run, with its arguments.
 	Command []string
 	// TermName is $TERM for the program.
@@ -147,16 +152,20 @@ func Run(opt Options) error {
 	var err error
 	a.term, err = vt.New(vt.Options{
 		Cols: opt.Cols, Rows: opt.Rows,
-		Out:        ptyWriter{a.master},
-		TermName:   opt.TermName,
-		Scrollback: opt.Scrollback,
-		Colors:     opt.Colors,
+		Out:         ptyWriter{a.master},
+		TermName:    opt.TermName,
+		Scrollback:  opt.Scrollback,
+		Colors:      opt.Colors,
+		CursorStyle: opt.CursorStyle,
 	})
 	if err != nil {
 		return err
 	}
 	defer a.term.Close()
 	a.scr = screen.New(opt.Cols, opt.Rows)
+	if opt.CursorText != nil {
+		a.scr.CursorText, a.scr.HasCursorText = *opt.CursorText, true
+	}
 
 	if !C.dtty_init() {
 		return sdlError("SDL_Init")

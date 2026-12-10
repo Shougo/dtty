@@ -27,6 +27,9 @@ type Options struct {
 	Scrollback uint
 	// Colors are the default colors, from the configuration file.
 	Colors Colors
+	// CursorStyle is the default cursor shape (DECSCUSR 0 returns to it),
+	// or nil for libghostty's default, a block.
+	CursorStyle *screen.CursorShape
 }
 
 // Colors are default colors. A nil color keeps libghostty's default.
@@ -98,6 +101,13 @@ func New(opt Options) (*Terminal, error) {
 	if err := vt.setColors(opt.Colors); err != nil {
 		vt.Close()
 		return nil, err
+	}
+	if opt.CursorStyle != nil {
+		st := ghosttyCursorStyle(*opt.CursorStyle)
+		if err := vt.t.SetDefaultCursorStyle(&st); err != nil {
+			vt.Close()
+			return nil, err
+		}
 	}
 	return vt, nil
 }
@@ -209,6 +219,18 @@ func resolve(sc ghostty.StyleColor, p *ghostty.Palette, def screen.Color) screen
 		return rgb(p[sc.Palette])
 	}
 	return def
+}
+
+func ghosttyCursorStyle(s screen.CursorShape) ghostty.CursorStyle {
+	switch s {
+	case screen.CursorBar:
+		return ghostty.CursorStyleBar
+	case screen.CursorUnderline:
+		return ghostty.CursorStyleUnderline
+	case screen.CursorBlockHollow:
+		return ghostty.CursorStyleBlockHollow
+	}
+	return ghostty.CursorStyleBlock
 }
 
 func cursorShape(s ghostty.CursorStyle) screen.CursorShape {
