@@ -223,6 +223,7 @@ func Run(opt Options) error {
 	if a.traceStart.IsZero() {
 		a.traceStart = time.Now()
 	}
+	skipDrircScan()
 	if opt.Stats != nil {
 		a.stats = newStats()
 		defer a.stats.report(opt.Stats)
@@ -339,7 +340,7 @@ func (a *App) startProgram() error {
 		return errors.New("no command to run")
 	}
 	cmd := exec.Command(a.opt.Command[0], a.opt.Command[1:]...)
-	cmd.Env = append(os.Environ(), "TERM="+a.opt.TermName, "COLORTERM=truecolor",
+	cmd.Env = append(childEnv(), "TERM="+a.opt.TermName, "COLORTERM=truecolor",
 		"TERM_PROGRAM=dtty")
 	master, err := pty.Start(cmd, pty.Size{Cols: a.opt.Cols, Rows: a.opt.Rows})
 	if err != nil {

@@ -101,6 +101,7 @@ func (a *App) openLink(url string) {
 	}
 	c := a.opt.Link.Command
 	cmd := exec.Command(c[0], append(c[1:len(c):len(c)], url)...)
+	cmd.Env = childEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty: open link:", err)
