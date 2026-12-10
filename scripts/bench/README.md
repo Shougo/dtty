@@ -17,6 +17,17 @@ Results go to `bench-out/` (ignored by git).
     scripts/bench/run.sh                 # dtty ghostty foot alacritty
     scripts/bench/run.sh dtty foot       # only these
 
+dtty is `./dtty` in the repository if it is there, else `dtty` on `$PATH`
+(such as `~/go/bin/dtty` from `go install ./cmd/dtty`); `DTTY=path` picks
+another. It must be built from this version: the scripts use `-class`
+and `-stats`.
+
+Every window gets the app_id `bench.NAME` and asks for 120x40 cells.
+Under ntw, run.sh adds the rule `app_id=^bench\. floating` (it stays until
+`ntwctl reload`), so that every terminal gets that size instead of filling
+the screen: a tiled window's size in cells depends on each terminal's
+font, and more cells cost more to draw.
+
 The files are made once in `~/.cache/dtty-bench` by `benchtool gen`
 (fixed seed, 32 MiB each):
 

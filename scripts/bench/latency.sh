@@ -43,10 +43,11 @@ mkdir -p "$OUT"
 text=$(head -c "$KEYS" /dev/zero | tr '\0' 'x')
 ntwctl latency start "$OUT/latency.tsv"
 trap 'ntwctl latency stop || true' EXIT
+float_windows
 for name in "${terms[@]}"; do
-	bin=$name
-	[ "$name" = dtty ] && bin=$DTTY
-	if ! command -v "$bin" >/dev/null; then
+	if [ "$name" = dtty ]; then
+		check_dtty || continue
+	elif ! command -v "$name" >/dev/null; then
 		echo "== $name: not installed, skipped"
 		continue
 	fi
