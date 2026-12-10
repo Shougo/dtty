@@ -173,8 +173,14 @@ func TestReadRowMatchesCells(t *testing.T) {
 			}
 		}
 	}
-	if got := want.Text(4); !strings.HasPrefix(got, "á") {
-		t.Errorf("row 4 = %q, the long cell is missing", got)
+	// The first line is 41 columns wide and wraps, so look for the
+	// long cell in every row.
+	long := false
+	for y := range want.Height {
+		long = long || strings.HasPrefix(want.Text(y), "a"+strings.Repeat("\u0301", 30))
+	}
+	if !long {
+		t.Error("no row starts with the long cell")
 	}
 }
 
