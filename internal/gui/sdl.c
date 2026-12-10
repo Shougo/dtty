@@ -78,7 +78,27 @@ bool dtty_set_text_input_area(SDL_Window *w, int x, int y, int width, int height
 
 static Uint32 dtty_wake_type = 0;
 
+// SDL's Wayland backend takes the Compose locale from the first of
+// LC_ALL, LC_CTYPE and LANG that is set, even to the empty string, which
+// POSIX treats as unset; xkbcommon then reports "couldn't find a Compose
+// file for locale """ and dead keys and the Compose key do nothing. Drop
+// the empty ones from SDL's copy of the environment (which SDL_getenv
+// reads) so that the next one is used. The program's environment is not
+// changed.
+static void dtty_drop_empty_locale(void) {
+	static const char *const names[] = { "LC_ALL", "LC_CTYPE", "LANG" };
+	SDL_Environment *env = SDL_GetEnvironment();
+	if (!env)
+		return;
+	for (int i = 0; i < (int)SDL_arraysize(names); i++) {
+		const char *v = SDL_GetEnvironmentVariable(env, names[i]);
+		if (v && !*v)
+			SDL_UnsetEnvironmentVariable(env, names[i]);
+	}
+}
+
 bool dtty_init(void) {
+	dtty_drop_empty_locale();
 	// The identifier becomes the Wayland app_id and the X11 WM_CLASS.
 	SDL_SetAppMetadata("dtty", NULL, "dtty");
 	// Prefer Wayland, then X11. SDL may otherwise pick XWayland on
