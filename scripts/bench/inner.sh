@@ -20,10 +20,12 @@ wait_for() {
 	done
 }
 
-printf 'size\t%s\t%s\n' "$name" "$(stty size)" >>"$results"
 echo $$ >"$sync/shell.pid"
 touch "$sync/ready"
 wait_for "$sync/go"
+# The size once the window has settled: a terminal may start the
+# program at 80x24 and resize the pty when the compositor answers.
+printf 'size\t%s\t%s\n' "$name" "$(stty size)" >>"$results"
 for f; do
 	base=$(basename "$f" .txt)
 	bytes=$(wc -c <"$f")

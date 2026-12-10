@@ -13,14 +13,11 @@ Results go to `bench-out/` (ignored by git).
 
 ## Throughput and memory
 
-    go build -o dtty ./cmd/dtty
     scripts/bench/run.sh                 # dtty ghostty foot alacritty
     scripts/bench/run.sh dtty foot       # only these
 
-dtty is `./dtty` in the repository if it is there, else `dtty` on `$PATH`
-(such as `~/go/bin/dtty` from `go install ./cmd/dtty`); `DTTY=path` picks
-another. It must be built from this version: the scripts use `-class`
-and `-stats`.
+dtty is built from this checkout into the results directory each time,
+so it is never an old binary; `DTTY=path` uses another one instead.
 
 Every window gets the app_id `bench.NAME` and asks for 120x40 cells.
 Under ntw, run.sh adds the rule `app_id=^bench\. floating` (it stays until
@@ -50,7 +47,7 @@ time spent parsing (`write`), copying cells (`sync`), painting and
 presenting, and the number of cgo calls. For a profile:
 
     DTTY_FLAGS="-stats -cpuprofile /tmp/dtty.pprof" scripts/bench/run.sh dtty
-    go tool pprof -top dtty /tmp/dtty.pprof
+    go tool pprof -top bench-out/DATE/dtty /tmp/dtty.pprof
 
 The CPU profile sees Go only: time in libghostty-vt, SDL and the GPU
 driver shows as `runtime.cgocall`. Use `perf record -g ./dtty` for those.

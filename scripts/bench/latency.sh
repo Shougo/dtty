@@ -26,7 +26,9 @@ DELAY=${DELAY:-120}
 OUT=${OUT:-$repo/bench-out/latency-$(date +%Y%m%d-%H%M%S)}
 DTTY_FLAGS=${DTTY_FLAGS:-}
 if [ -z "${DTTY:-}" ]; then
-	if [ -x "$repo/dtty" ]; then DTTY=$repo/dtty; else DTTY=dtty; fi
+	mkdir -p "$OUT"
+	(cd "$repo" && go build -o "$OUT/dtty" ./cmd/dtty)
+	DTTY=$OUT/dtty
 fi
 terms=("$@")
 [ ${#terms[@]} -gt 0 ] || terms=(dtty ghostty foot alacritty)

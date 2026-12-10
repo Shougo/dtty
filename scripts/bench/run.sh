@@ -12,7 +12,7 @@
 # terminal's. The window should stay in front and visible while it runs.
 #
 # Settings (environment):
-#   DTTY        dtty binary (default ./dtty in the repository, then $PATH)
+#   DTTY        dtty binary (default: built from this checkout into $OUT)
 #   DTTY_FLAGS  extra dtty flags (default -stats; add for example
 #               "-cpuprofile $OUT/dtty.cpu.pprof")
 #   REPS        runs of each file (default 5)
@@ -37,10 +37,12 @@ DATA=${DATA:-${XDG_CACHE_HOME:-$HOME/.cache}/dtty-bench}
 OUT=${OUT:-$repo/bench-out/$(date +%Y%m%d-%H%M%S)}
 FILES=${FILES:-ascii sgr cjk wrap cursor}
 DTTY_FLAGS=${DTTY_FLAGS:--stats}
-# The dtty built in the repository, else the one on $PATH (for example
-# ~/go/bin/dtty from go install).
+# dtty is built from this checkout, so that it is never an old binary.
 if [ -z "${DTTY:-}" ]; then
-	if [ -x "$repo/dtty" ]; then DTTY=$repo/dtty; else DTTY=dtty; fi
+	mkdir -p "$OUT"
+	echo "building dtty into $OUT/dtty"
+	(cd "$repo" && go build -o "$OUT/dtty" ./cmd/dtty)
+	DTTY=$OUT/dtty
 fi
 terms=("$@")
 [ ${#terms[@]} -gt 0 ] || terms=(dtty ghostty foot alacritty)

@@ -14,7 +14,8 @@ launch() {
 		"$DTTY" $DTTY_FLAGS -class "$class" -geometry "${COLS}x${ROWS}" -e "$@" 2>>"$OUT/dtty.stderr" &
 		;;
 	ghostty)
-		ghostty --gtk-single-instance=false --class="$class" --window-width="$COLS" --window-height="$ROWS" -e "$@" 2>>"$OUT/ghostty.stderr" &
+		# No GTK title bar: it takes rows from the size asked for.
+		ghostty --gtk-single-instance=false --class="$class" --window-decoration=none --window-width="$COLS" --window-height="$ROWS" -e "$@" 2>>"$OUT/ghostty.stderr" &
 		;;
 	foot)
 		foot --app-id="$class" --window-size-chars="${COLS}x${ROWS}" "$@" 2>>"$OUT/foot.stderr" &
