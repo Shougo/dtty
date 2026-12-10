@@ -86,6 +86,12 @@ type App struct {
 	cmd    *exec.Cmd
 	master *os.File
 	output chan []byte // program output, from the reader goroutine
+	// free holds the reader's buffers once the main thread has fed them
+	// to the terminal, so that reading allocates nothing.
+	free chan []byte
+	// feed joins the chunks waiting in output, to feed them with one
+	// call to the terminal.
+	feed   []byte
 	exited chan struct{}
 
 	term *vt.Terminal
@@ -182,7 +188,8 @@ func Run(opt Options) error {
 		glyphs:     map[*font.Glyph]rect{},
 		imageTex:   map[*screen.Bitmap]*C.SDL_Texture{},
 		focused:    true,
-		output:     make(chan []byte, 16),
+		output:     make(chan []byte, outputChunks),
+		free:       make(chan []byte, outputChunks+2),
 		exited:     make(chan struct{}),
 		trace:      opt.Trace,
 		traceStart: opt.Start,
@@ -319,16 +326,32 @@ func (a *App) startProgram() error {
 	return nil
 }
 
+// outputChunks is how many chunks of output may wait for the main
+// thread; outputChunkSize is the most one read returns (a pty gives at
+// most a few KiB at a time).
+const (
+	outputChunks    = 16
+	outputChunkSize = 16 * 1024
+)
+
 // readOutput passes the program's output to the main thread. The channel
 // has room for a few chunks only, so a program that writes faster than
 // the screen is drawn waits instead of filling memory.
 func (a *App) readOutput() {
-	buf := make([]byte, 64*1024)
+	// Every buffer is either here, in output, or with the main thread
+	// until it hands it back through free: outputChunks in the channel,
+	// one being fed, one being read into.
+	for range outputChunks + 2 {
+		a.free <- make([]byte, outputChunkSize)
+	}
 	for {
-		n, err := a.master.Read(buf)
+		buf := <-a.free
+		n, err := a.master.Read(buf[:cap(buf)])
 		if n > 0 {
-			a.output <- append([]byte(nil), buf[:n]...)
+			a.output <- buf[:n]
 			wake()
+		} else {
+			a.free <- buf
 		}
 		if err != nil {
 			// EIO once the program and everything it started have closed
@@ -529,28 +552,7 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 			break
 		}
 	}
-	fed := false
-	for {
-		select {
-		case data := <-a.output:
-			if a.stats != nil {
-				t := time.Now()
-				a.term.Write(data)
-				a.stats.write.since(t)
-				a.stats.output(len(data))
-			} else {
-				a.term.Write(data)
-			}
-			fed = true
-			if !a.gotOutput {
-				a.gotOutput = true
-				a.mark("first program output")
-			}
-			continue
-		default:
-		}
-		break
-	}
+	fed := a.feedOutput()
 	if !fed {
 		select {
 		case <-a.exited:
@@ -567,6 +569,49 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 	}
 	return present, false
 }
+
+// feedOutput feeds every chunk of output waiting in the channel to the
+// terminal, joined into one call: a pty returns a few KiB per read, and
+// each call into libghostty-vt has its own cost. It reports whether
+// there was any.
+func (a *App) feedOutput() bool {
+	a.feed = a.feed[:0]
+	for len(a.feed) < maxFeed {
+		select {
+		case data := <-a.output:
+			a.feed = append(a.feed, data...)
+			a.free <- data
+			continue
+		default:
+		}
+		break
+	}
+	if len(a.feed) == 0 {
+		return false
+	}
+	if len(a.output) > 0 {
+		// Stopped at maxFeed: come back for the rest even if the
+		// program writes nothing more.
+		wake()
+	}
+	if a.stats != nil {
+		t := time.Now()
+		a.term.Write(a.feed)
+		a.stats.write.since(t)
+		a.stats.output(len(a.feed))
+	} else {
+		a.term.Write(a.feed)
+	}
+	if !a.gotOutput {
+		a.gotOutput = true
+		a.mark("first program output")
+	}
+	return true
+}
+
+// maxFeed bounds one feed, so that a fast program cannot hold the main
+// thread (and input) for long; the rest waits for the next drain.
+const maxFeed = 256 * 1024
 
 // terminalChanged copies the terminal state into the screen, paints the
 // rows that changed and applies the title.
