@@ -23,9 +23,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # Restore and save are separate steps, so that the library is saved as
+    # soon as it is built: actions/cache saves only at the end of a job
+    # that succeeds, and a failing test would make every later run build
+    # it again.
     - name: Restore libghostty-vt
       id: cache
-      uses: actions/cache@v5
+      uses: actions/cache/restore@v5
       with:
         path: ~/.local/libghostty-vt
         key: libghostty-vt-${{ inputs.ghostty-ref }}-zig${{ inputs.zig-version }}-${{ inputs.system }}-${{ runner.arch }}
@@ -54,6 +58,13 @@ runs:
         cd "$RUNNER_TEMP/ghostty"
         zig build -Demit-lib-vt -Doptimize=ReleaseFast -Dcpu=baseline \
           --prefix "$HOME/.local/libghostty-vt"
+
+    - name: Save libghostty-vt
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ~/.local/libghostty-vt
+        key: ${{ steps.cache.outputs.cache-primary-key }}
 
     - name: Point pkg-config at libghostty-vt
       shell: bash
