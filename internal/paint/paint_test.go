@@ -186,44 +186,65 @@ func TestToast(t *testing.T) {
 
 func TestCursorPadlock(t *testing.T) {
 	f := loadFont(t)
-	s := newScreen(4, 2)
+	s := newScreen(5, 2)
 	s.Cursor = screen.Cursor{Row: 1, Col: 2, Visible: true, Shape: screen.CursorBlock}
 	s.PasswordInput = true
 	x, y := 2*f.CellW, f.CellH
 	lit := func(p *ImagePainter, px, py int) bool { return p.Img.RGBAAt(px, py).R == 0xd0 }
+	// extent returns the lit box in the cells from x0 to x1 of row 1.
+	extent := func(p *ImagePainter, x0, x1 int) (l, r, top, bottom int) {
+		l, top, r, bottom = x1, y+f.CellH, -1, -1
+		for py := y; py < y+f.CellH; py++ {
+			for px := x0; px < x1; px++ {
+				if lit(p, px, py) {
+					l, r = min(l, px), max(r, px)
+					top, bottom = min(top, py), max(bottom, py)
+				}
+			}
+		}
+		return l, r, top, bottom
+	}
 	for _, focused := range []bool{true, false} {
 		p := paintAll(s, f)
 		Cursor(p, s, f, focused)
 		dump(t, "padlock", p)
-		// The body: lit at the sides of its lower part, the keyhole dark in
-		// its middle; the top corners of the cell stay dark.
+		l, r, top, bottom := extent(p, x, x+2*f.CellW)
+		// As tall as a letter with its ascent (it was half the cell high
+		// and looked small next to the text), and like Ghostty's lock
+		// wider than its cell, over the blank cell after it.
+		if h := bottom - top + 1; h < f.CellH*2/3 {
+			t.Errorf("focused=%v: padlock is %d of %d pixels tall", focused, h, f.CellH)
+		}
+		if r < x+f.CellW {
+			t.Errorf("focused=%v: padlock (x %d..%d) does not overflow its cell (%d..%d)", focused, l, r, x, x+f.CellW-1)
+		}
+		// The body is solid at the bottom; the shackle is hollow.
 		lh := f.CellH * 3 / 4
-		top := y + (f.CellH-lh)/2
-		bh := lh * 11 / 20
-		body := top + lh - 2
-		if !lit(p, x+f.CellW/5, body) || !lit(p, x+f.CellW*4/5-1, body) {
+		if !lit(p, (l+r)/2, bottom-1) || !lit(p, l+1, bottom-2) || !lit(p, r-1, bottom-2) {
 			t.Errorf("focused=%v: padlock body not drawn", focused)
+		}
+		if lit(p, (l+r)/2, top+lh/5+1) {
+			t.Errorf("focused=%v: shackle not hollow", focused)
 		}
 		if lit(p, x, y) || lit(p, x+f.CellW-1, y) {
 			t.Errorf("focused=%v: padlock fills the top corners", focused)
 		}
-		if lit(p, x+f.CellW/2, top+lh-bh+bh/2) {
-			t.Errorf("focused=%v: no keyhole", focused)
-		}
-		// As tall as a letter with its ascent: the shackle reaches the
-		// upper part of the cell (it was half the cell high and looked
-		// small next to the text).
-		lo, hi := f.CellH, -1
-		for py := y; py < y+f.CellH; py++ {
-			for px := x; px < x+f.CellW; px++ {
-				if lit(p, px, py) {
-					lo, hi = min(lo, py-y), max(hi, py-y)
-				}
+	}
+	// With text in the next cell, the padlock stays in its own cell.
+	put(s, 1, 3, "x", false)
+	p := paintAll(s, f)
+	Cursor(p, s, f, true)
+	dump(t, "padlock-narrow", p)
+	before := paintAll(s, f)
+	for py := y; py < y+f.CellH; py++ {
+		for px := x + f.CellW; px < x+2*f.CellW; px++ {
+			if p.Img.RGBAAt(px, py) != before.Img.RGBAAt(px, py) {
+				t.Fatalf("padlock drawn over the next cell's text at (%d, %d)", px, py)
 			}
 		}
-		if hi-lo+1 < f.CellH*2/3 {
-			t.Errorf("focused=%v: padlock is %d of %d pixels tall", focused, hi-lo+1, f.CellH)
-		}
+	}
+	if _, _, top, bottom := extent(p, x, x+f.CellW); bottom-top+1 < f.CellH*2/3 {
+		t.Errorf("narrow padlock is %d of %d pixels tall", bottom-top+1, f.CellH)
 	}
 }
 

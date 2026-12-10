@@ -7,6 +7,8 @@
 package paint
 
 import (
+	"math"
+
 	"image"
 
 	"github.com/Shougo/dtty/internal/font"
@@ -207,7 +209,16 @@ func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 		color = s.Cursor.Color
 	}
 	if s.PasswordInput {
-		padlock(p, x, y, f.CellW, f.CellH, color, c.BG)
+		// Like Ghostty's lock icon, the padlock is wider than a cell and
+		// overflows into the next one when that cell is blank (it is drawn
+		// over the frame, so nothing is left behind when it moves).
+		room := cw
+		if col+w < s.Width {
+			if n := s.Cell(row, col+w); n.Width <= 1 && blank(n.Text) {
+				room += f.CellW
+			}
+		}
+		padlock(p, x, y, f.CellW, f.CellH, room, color, c.BG)
 		return
 	}
 	t := max(1, f.CellH/16)
@@ -242,28 +253,61 @@ func Cursor(p Painter, s *screen.Screen, f *font.Set, focused bool) {
 	}
 }
 
-// padlock draws a padlock in the cell at (x, y) of size w×h: a body with
-// a keyhole in bg, and a shackle over it. It is made of rectangles so
-// that it needs no font and scales with the cell.
-func padlock(p Painter, x, y, w, h int, fg, bg screen.Color) {
-	// Three quarters of the cell high and centered in it, as Ghostty draws
-	// its lock icon (Nerd Font U+F023): the body below, the shackle above.
+// padlock draws a padlock for a cell at (x, y) of size w×h, using up to
+// room pixels to the right of x: a body with rounded corners and an arched
+// shackle over it, shaped after Ghostty's lock icon (Nerd Font U+F023). It
+// is three quarters of the cell high, centered, and 8/9 as wide as it is
+// high (16×18 pixels in a 12×24 cell). It is made of rectangles so that it
+// needs no font and scales with the cell.
+func padlock(p Painter, x, y, w, h, room int, fg, bg screen.Color) {
 	lh := max(5, h*3/4)
+	lw := min(lh*8/9, room-2)
+	if lw <= w-2 {
+		lw = max(3, w-2) // in its own cell: as wide as fits, centered
+	}
+	left := x + 1
+	if lw < w {
+		left = x + (w-lw)/2
+	}
 	top := y + (h-lh)/2
-	t := max(1, w/6) // stroke of the shackle
-	bw := max(3, w-2*max(1, w/12))
-	bh := max(2, lh*11/20)
-	bx := x + (w-bw)/2
+	r := max(1, lh/9) // corner radius of the body
+	bh := max(2, lh*2/3)
 	by := top + lh - bh
-	p.FillRect(bx, by, bw, bh, fg)
 
-	sw := max(3, bw*2/3)
-	sh := lh - bh
-	sx := x + (w-sw)/2
-	p.FillRect(sx, top, sw, t, fg)
-	p.FillRect(sx, top, t, sh, fg)
-	p.FillRect(sx+sw-t, top, t, sh, fg)
+	// The shackle: an arch as wide as 5/8 of the body, its stroke 1/7 of
+	// the height, hollowed out with the background color.
+	t := max(1, (lh+3)/7)
+	sw := max(3, lw*5/8)
+	sx := left + (lw-sw)/2
+	sh := lh - bh + r
+	roundRect(p, sx, top, sw, sh, sw/2, fg)
+	if iw := sw - 2*t; iw > 0 {
+		roundRect(p, sx+t, top+t, iw, sh, iw/2, bg)
+	}
+	roundRect(p, left, by, lw, bh, r, fg)
+}
 
-	kw, kh := max(1, bw/5), max(1, bh*2/5)
-	p.FillRect(x+(w-kw)/2, by+(bh-kh)/2, kw, kh, bg)
+// roundRect fills a rectangle whose top corners are rounded with radius r
+// and whose bottom corners are rounded too when r is smaller than half
+// its height (a shackle is rounded at the top only).
+func roundRect(p Painter, x, y, w, h, r int, c screen.Color) {
+	r = min(r, w/2)
+	bottom := 2*r < h
+	for i := 0; i < h; i++ {
+		d := -1 // distance from the nearer rounded edge, -1 if straight
+		switch {
+		case i < r:
+			d = i
+		case bottom && i >= h-r:
+			d = h - 1 - i
+		}
+		in := 0
+		if d >= 0 {
+			dy := float64(r) - float64(d) - 0.5
+			in = r - int(math.Round(math.Sqrt(float64(r*r)-dy*dy)))
+		}
+		if w-2*in > 0 {
+			p.FillRect(x+in, y+i, w-2*in, 1, c)
+		}
+	}
 }
