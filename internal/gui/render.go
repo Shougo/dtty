@@ -221,6 +221,10 @@ func (a *App) paintDirty() {
 // present shows the screen texture with the images, the cursor and the
 // preedit text on top of it.
 func (a *App) present() {
+	if a.termDirty {
+		a.terminalChanged()
+		a.drawn = false // painted now, presented below
+	}
 	if a.stats != nil {
 		defer a.stats.presentPhase.since(time.Now())
 	}

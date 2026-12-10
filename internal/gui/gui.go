@@ -148,6 +148,12 @@ type App struct {
 	trace      io.Writer
 	traceStart time.Time
 	stats      *stats // nil unless Options.Stats is set
+
+	// termDirty is set when output was fed to the terminal and the
+	// screen has not been synced from it yet. The sync and paint wait
+	// until the frame is presented (see drain), so that output arriving
+	// in many pieces within one frame is copied and painted once.
+	termDirty bool
 }
 
 // mark writes a startup step to the trace.
@@ -509,8 +515,15 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 		if e.typ == C.SDL_EVENT_QUIT || e.typ == C.SDL_EVENT_WINDOW_CLOSE_REQUESTED {
 			return false, true
 		}
-		if e.typ != wakeType && a.handle(e) {
-			present = true
+		if e.typ != wakeType {
+			// Input and window events see the screen as the terminal
+			// has it now.
+			if a.termDirty {
+				a.terminalChanged()
+			}
+			if a.handle(e) {
+				present = true
+			}
 		}
 		if C.dtty_poll(ev) == 0 {
 			break
@@ -546,7 +559,11 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 		}
 	}
 	if fed {
-		a.terminalChanged()
+		// Synced and painted by present, once for the whole frame:
+		// syncing here, after every read from the pty, painted a
+		// scrolling screen several times per frame shown.
+		a.termDirty = true
+		a.drawn = true
 	}
 	return present, false
 }
@@ -554,6 +571,7 @@ func (a *App) drain(ev *C.SDL_Event) (present, closed bool) {
 // terminalChanged copies the terminal state into the screen, paints the
 // rows that changed and applies the title.
 func (a *App) terminalChanged() {
+	a.termDirty = false
 	oldCursor := a.scr.Cursor
 	a.animate()
 	var t time.Time
