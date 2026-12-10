@@ -210,22 +210,41 @@ func Run(opt Options) error {
 	defer C.SDL_Quit()
 	a.mark("sdl initialized (video driver " + C.GoString(C.SDL_GetCurrentVideoDriver()) + ")")
 
-	// The fonts are loaded before the window so that it is created at
-	// its real size: a window created at a placeholder size and resized
+	// The window is created at its real size, so the fonts must be
+	// loaded first: a window created at a placeholder size and resized
 	// before it was shown was first presented at the placeholder size on
-	// Wayland. The scale is guessed from the primary display; if the
-	// window turns out to have another, the fonts are loaded again.
+	// Wayland. They are loaded on another thread while this one starts
+	// OpenGL, which is the slowest step, so neither waits for the other.
+	// The scale is guessed from the displays; if the window turns out to
+	// have another, the fonts are loaded again.
 	var guessScale, guessDensity C.float
 	C.dtty_guess_scale(&guessScale, &guessDensity)
-	a.packer = atlas.NewPacker(atlasSize, atlasSize)
-	if err := a.loadFontsAt(96 * float64(guessScale)); err != nil {
-		return err
+	type loaded struct {
+		set *font.Set
+		err error
 	}
+	fontDPI := 96 * float64(guessScale)
+	fontsDone := make(chan loaded, 1)
+	go func() {
+		f, err := font.NewSet(opt.Font, opt.FontWide, fontDPI, opt.Linespace)
+		fontsDone <- loaded{f, err}
+	}()
+	gl := bool(C.dtty_preload_gl())
+	if gl {
+		defer C.SDL_GL_UnloadLibrary()
+		a.mark("opengl library loaded")
+	}
+	fl := <-fontsDone
+	if fl.err != nil {
+		return fl.err
+	}
+	a.packer = atlas.NewPacker(atlasSize, atlasSize)
+	a.setFonts(fl.set, fontDPI)
 	a.mark("fonts loaded (" + a.fonts.Describe() + ")")
 
 	w, h := a.windowSize(float64(guessDensity))
 	title := C.CString("dtty")
-	a.win = C.dtty_create_window(title, C.int(w), C.int(h))
+	a.win = C.dtty_create_window(title, C.int(w), C.int(h), C.bool(gl))
 	C.free(unsafe.Pointer(title))
 	if a.win == nil {
 		return sdlError("SDL_CreateWindow")

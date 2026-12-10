@@ -43,6 +43,12 @@ func (a *App) loadFontsAt(dpi float64) error {
 	if err != nil {
 		return err
 	}
+	a.setFonts(f, dpi)
+	return nil
+}
+
+// setFonts replaces the font set with f, loaded for dpi.
+func (a *App) setFonts(f *font.Set, dpi float64) {
 	a.fontDPI = dpi
 	if a.fonts != nil {
 		a.fonts.Close()
@@ -50,7 +56,6 @@ func (a *App) loadFontsAt(dpi float64) error {
 	a.fonts = f
 	a.resetAtlas()
 	a.scr.MarkAllDirty()
-	return nil
 }
 
 func (a *App) resetAtlas() {

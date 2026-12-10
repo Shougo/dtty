@@ -136,9 +136,26 @@ int dtty_wait(SDL_Event *e) { return SDL_WaitEvent(e) ? 1 : 0; }
 int dtty_poll(SDL_Event *e) { return SDL_PollEvent(e) ? 1 : 0; }
 int dtty_wait_timeout(SDL_Event *e, int ms) { return SDL_WaitEventTimeout(e, ms) ? 1 : 0; }
 
-SDL_Window *dtty_create_window(const char *title, int w, int h) {
-	return SDL_CreateWindow(title, w, h,
-		SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+// dtty_preload_gl loads the OpenGL library before the window exists when
+// the renderer will be OpenGL (SDL_RENDER_DRIVER unset or naming opengl
+// first). On Wayland this runs eglInitialize (SDL_EGL_LoadLibrary), the
+// Mesa driver start that took about 130 ms of SDL_CreateRenderer, so it
+// can overlap with loading the fonts. The caller unloads it at exit.
+bool dtty_preload_gl(void) {
+	const char *r = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+	if (r && *r && !(SDL_strncmp(r, "opengl", 6) == 0 && (r[6] == '\0' || r[6] == ',')))
+		return false;
+	return SDL_GL_LoadLibrary(NULL);
+}
+
+// dtty_create_window creates the hidden window. With gl it is created as
+// an OpenGL window, which the OpenGL renderer would otherwise reconfigure
+// it to be.
+SDL_Window *dtty_create_window(const char *title, int w, int h, bool gl) {
+	SDL_WindowFlags f = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
+	if (gl)
+		f |= SDL_WINDOW_OPENGL;
+	return SDL_CreateWindow(title, w, h, f);
 }
 
 void dtty_fill(SDL_Renderer *r, int x, int y, int w, int h, Uint32 rgb) {
