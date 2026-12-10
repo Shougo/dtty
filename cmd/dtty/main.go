@@ -89,6 +89,7 @@ func main() {
 		},
 		CopyOnSelect:           copyOnSelect(cfg.CopyOnSelect),
 		HidePointerWhileTyping: cfg.MouseHideWhileTyping,
+		Link:                   linkOptions(cfg.Link),
 		Command:                command,
 		TermName:               cfg.Term,
 		Scrollback:             cfg.Scrollback,
@@ -177,6 +178,25 @@ func copyOnSelect(c config.CopyOnSelect) gui.CopyOnSelect {
 		return gui.CopyClipboard
 	}
 	return gui.CopyPrimary
+}
+
+// linkOptions converts the [link] table.
+func linkOptions(l config.Link) gui.LinkOptions {
+	var m vt.Mods
+	for _, p := range []struct {
+		c config.Mods
+		v vt.Mods
+	}{
+		{config.ModCtrl, vt.ModCtrl},
+		{config.ModShift, vt.ModShift},
+		{config.ModAlt, vt.ModAlt},
+		{config.ModSuper, vt.ModSuper},
+	} {
+		if l.Modifiers&p.c != 0 {
+			m |= p.v
+		}
+	}
+	return gui.LinkOptions{URL: l.URL, OSC8: l.OSC8, Mods: m, Command: l.Command}
 }
 
 // colors converts the [colors] table for package vt.

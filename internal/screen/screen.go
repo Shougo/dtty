@@ -6,6 +6,8 @@
 // so drawing can be tested without a terminal or a window.
 package screen
 
+import "slices"
+
 // Color is a 24-bit RGB value, 0xRRGGBB.
 type Color uint32
 
@@ -90,6 +92,42 @@ type Screen struct {
 	// by Z). ImageGen changes whenever Images is replaced.
 	Images   []Image
 	ImageGen uint64
+
+	// Link are the cells of the link under the mouse pointer, drawn
+	// underlined (see package link). Whoever changes it must mark the
+	// rows of the old and the new spans dirty.
+	Link []Span
+}
+
+// Span is the cells Start to End (exclusive) of a row.
+type Span struct {
+	Row, Start, End int
+}
+
+// InLink reports whether the cell at (row, col) is part of Link.
+func (s *Screen) InLink(row, col int) bool {
+	for _, sp := range s.Link {
+		if sp.Row == row && col >= sp.Start && col < sp.End {
+			return true
+		}
+	}
+	return false
+}
+
+// SetLink replaces Link and marks the rows of the old and new spans
+// dirty. It reports whether Link changed.
+func (s *Screen) SetLink(spans []Span) bool {
+	if slices.Equal(s.Link, spans) {
+		return false
+	}
+	for _, sp := range s.Link {
+		s.MarkDirty(sp.Row)
+	}
+	for _, sp := range spans {
+		s.MarkDirty(sp.Row)
+	}
+	s.Link = spans
+	return true
 }
 
 // New returns a blank screen of the given size.
@@ -115,6 +153,7 @@ func (s *Screen) Resize(width, height int) {
 		}
 	}
 	s.Width, s.Height, s.rows = width, height, rows
+	s.Link = nil
 	s.dirty = make([]bool, height)
 	s.MarkAllDirty()
 }

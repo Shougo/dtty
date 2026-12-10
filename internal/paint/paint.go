@@ -87,6 +87,10 @@ func RowText(p Painter, s *screen.Screen, f *font.Set, row int) {
 		if g := glyph(s, f, row, col); g != nil && !g.Empty() {
 			p.DrawGlyph(g, x+g.X, y+g.Y, fg)
 		}
+		if c.Underline == screen.UnderlineNone && s.InLink(row, col) {
+			// The link under the pointer, as Alacritty shows it.
+			c.Underline, c.SP = screen.UnderlineSingle, fg
+		}
 		decorate(p, f, c, x, y, c.Width*f.CellW, fg)
 	}
 }

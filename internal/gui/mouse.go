@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/Shougo/dtty/internal/link"
 	"github.com/Shougo/dtty/internal/vt"
 )
 
@@ -62,12 +63,28 @@ type mouseState struct {
 	// autoscrollAt is when to scroll the selection next; zero when not
 	// autoscrolling.
 	autoscrollAt time.Time
-	// textCursor is whether the I-beam pointer is shown.
-	textCursor, cursorSet bool
+	// pointer is the pointer shown (pointerArrow...), if pointerSet.
+	pointer    int
+	pointerSet bool
 	// hidden is set while the pointer is hidden because of typing;
 	// lastX, lastY is where the last motion event put it, in points.
 	hidden       bool
 	lastX, lastY float32
+	// inside is set while the pointer is over the window.
+	inside bool
+	// link is the link under the pointer, if onLink (see findLink).
+	link   link.Link
+	onLink bool
+	// linkClick is set from a left press on a link until the pointer
+	// leaves the cell it was pressed in: the release then opens the
+	// link. pressCol, pressRow is that cell.
+	linkClick          bool
+	pressCol, pressRow int
+	// lookCol, lookRow is the cell motion last looked for a link in
+	// (lookIn: on the grid), so that motion within a cell does not
+	// look again.
+	lookCol, lookRow int
+	lookIn           bool
 }
 
 // toPixels converts window coordinates (points) to pixels.
@@ -150,11 +167,20 @@ func (a *App) mouseDown(e event) bool {
 	}
 	switch btn {
 	case vt.MouseLeft:
+		// As Alacritty: a click on a link opens it on release, unless
+		// it clears a selection, it is the second click of a double
+		// click (which selects a word), or the pointer moves to another
+		// cell before the release (a drag selects).
+		a.mouse.inside = true
+		a.refreshLink()
+		hadSelection := a.term.HasSelection()
+		a.mouse.pressCol, a.mouse.pressRow, _ = a.gridCell(x, y)
 		a.mouse.selecting = true
 		a.mouse.rect = m&vt.ModCtrl != 0 && m&vt.ModAlt != 0
 		if err := a.term.SelectPress(x, y, e.timestamp, a.geometry()); err != nil {
 			fmt.Fprintln(os.Stderr, "dtty: select:", err)
 		}
+		a.mouse.linkClick = a.mouse.onLink && !hadSelection && !a.term.HasSelection()
 		a.terminalChanged()
 		return true
 	case vt.MouseMiddle:
@@ -186,14 +212,18 @@ func (a *App) mouseUp(e event) bool {
 	if btn != vt.MouseLeft || !a.mouse.selecting {
 		return false
 	}
-	a.endSelection(x, a.edgeY(y))
+	click := a.mouse.linkClick
+	if selected := a.endSelection(x, a.edgeY(y)); click && !selected && a.mouse.onLink {
+		a.openLink(a.mouse.link.URL)
+	}
 	return true
 }
 
-// endSelection ends a selection gesture at (x, y) and copies what it
-// selected.
-func (a *App) endSelection(x, y float64) {
+// endSelection ends a selection gesture at (x, y), copies what it
+// selected and reports whether it selected something.
+func (a *App) endSelection(x, y float64) bool {
 	a.mouse.selecting = false
+	a.mouse.linkClick = false
 	a.mouse.autoscrollAt = time.Time{}
 	selected, err := a.term.SelectRelease(x, y, a.geometry())
 	if err != nil {
@@ -203,6 +233,7 @@ func (a *App) endSelection(x, y float64) {
 		a.copyOnSelect()
 	}
 	a.terminalChanged()
+	return selected
 }
 
 // edgeY moves a pointer within half a row of the top or bottom edge of
@@ -243,8 +274,11 @@ func (a *App) autoscrollRows() int {
 // another window, so the pointer is taken to be past the nearer edge, and
 // autoscroll goes on until the button is released.
 func (a *App) mouseLeft() bool {
+	a.mouse.inside = false
+	a.mouse.linkClick = false
+	linkGone := a.refreshLink()
 	if !a.mouse.selecting || a.fonts == nil {
-		return false
+		return linkGone
 	}
 	y := -1.0
 	if a.mouse.y > float64(a.pixH)/2 {
@@ -274,6 +308,17 @@ func (a *App) mouseMotion(e event) bool {
 	x, y := a.toPixels(e.x, e.y)
 	a.mouse.x, a.mouse.y, a.mouse.rawY = x, y, y
 	m := mods(e.mod)
+	if a.mouse.linkClick {
+		if col, row, in := a.gridCell(x, y); !in || col != a.mouse.pressCol || row != a.mouse.pressRow {
+			a.mouse.linkClick = false // a drag, not a click
+		}
+	}
+	linkChanged := false
+	if col, row, in := a.gridCell(x, y); !a.mouse.inside || in != a.mouse.lookIn || col != a.mouse.lookCol || row != a.mouse.lookRow {
+		a.mouse.lookCol, a.mouse.lookRow, a.mouse.lookIn = col, row, in
+		a.mouse.inside = true
+		linkChanged = a.refreshLink()
+	}
 	if a.mouse.selecting && e.state&(1<<(C.SDL_BUTTON_LEFT-1)) == 0 {
 		// The release happened where dtty did not see it (over another
 		// window): end the selection now.
@@ -297,7 +342,7 @@ func (a *App) mouseMotion(e event) bool {
 		a.sendMouse(vt.MouseEvent{Action: vt.MouseMotion, Button: heldButton(e.state),
 			Mods: m, X: x, Y: y, AnyPressed: e.state != 0})
 	}
-	return false
+	return linkChanged
 }
 
 // updateAutoscroll starts or stops scrolling while a selection is
@@ -434,16 +479,29 @@ func (a *App) clearSelection() {
 	a.term.ClearSelection()
 }
 
-// updatePointer shows the I-beam over the grid, or the arrow while the
-// program takes mouse events.
+// updatePointer shows the hand over a link, the I-beam over the grid,
+// or the arrow while the program takes mouse events.
 func (a *App) updatePointer() {
-	text := !a.term.MouseTracking()
-	if a.mouse.cursorSet && text == a.mouse.textCursor {
+	kind := pointerText
+	switch {
+	case a.mouse.onLink:
+		kind = pointerLink
+	case a.term.MouseTracking():
+		kind = pointerArrow
+	}
+	if a.mouse.pointerSet && kind == a.mouse.pointer {
 		return
 	}
-	a.mouse.textCursor, a.mouse.cursorSet = text, true
-	C.dtty_set_text_cursor(C.bool(text))
+	a.mouse.pointer, a.mouse.pointerSet = kind, true
+	C.dtty_set_pointer(C.int(kind))
 }
+
+// The mouse pointers (see dtty_set_pointer).
+const (
+	pointerArrow = 0
+	pointerText  = 1
+	pointerLink  = 2
+)
 
 // hidePointer hides the mouse pointer while the user types, if the
 // configuration asks for it, as Ghostty's mouse-hide-while-typing does.
@@ -456,6 +514,10 @@ func (a *App) hidePointer() {
 	}
 	a.mouse.hidden = true
 	C.SDL_HideCursor()
+	a.mouse.lookCol = -1 // the next motion looks for a link again
+	if a.mouse.onLink {
+		a.refreshLink()
+	}
 }
 
 // showPointer shows the mouse pointer hidden by hidePointer.

@@ -49,6 +49,8 @@ void dtty_guess_scale(float *scale, float *density);
 float dtty_pixel_density(SDL_Window *w);
 bool dtty_key_up_queued(int scancode);
 bool dtty_set_clipboard_text(const char *text, bool primary);
-void dtty_set_text_cursor(bool text);
+// dtty_set_pointer sets the mouse pointer: 0 the arrow, 1 the I-beam,
+// 2 the hand shown over links.
+void dtty_set_pointer(int kind);
 
 #endif

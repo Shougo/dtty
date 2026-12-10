@@ -155,6 +155,12 @@ palette = [
 [cursor]
 style = "block"          # bar, underline, block_hollow
 blink = false
+
+[link]
+url = true               # URLs in the text
+osc8 = true              # hyperlinks made with OSC 8
+modifiers = ""           # e.g. "ctrl" to need Ctrl, as in Ghostty
+command = "xdg-open"     # or ["firefox", "--new-tab"]
 ```
 
 | Key | Default | Meaning |
@@ -176,6 +182,10 @@ blink = false
 | `colors.selection_background` | text color of the cell | selected text background |
 | `colors.palette` | libghostty's | palette entries from index 0 (16 for the ANSI colors, up to 256) |
 | `cursor.style` | `block` | cursor shape at start and after a program resets it (DECSCUSR 0) |
+| `link.url` | `true` | underline a URL under the mouse pointer and open it on a click (Alacritty's default URL hint: `https://`, `http://`, `file:`, `mailto:`, `ssh:`, `git://` and a few more) |
+| `link.osc8` | `true` | the same for hyperlinks made with OSC 8 (opens the hyperlink's URI, not its text) |
+| `link.modifiers` | `""` | modifiers to hold for links: none, as in Alacritty, or names joined by `+` (`ctrl`, `shift`, `alt`, `super`). While a program takes mouse events, Shift is needed too |
+| `link.command` | `xdg-open` | opens a link, given as its last argument: a string split at spaces, or a list |
 | `cursor.blink` | `false` | `true`: the cursor blinks unless a program asks for a steady one (DECSCUSR); `false`: it never blinks, even when a program asks (Ghostty's default is to blink) |
 
 From a Ghostty configuration:
@@ -192,6 +202,7 @@ From a Ghostty configuration:
 | `cursor-style-blink` | `cursor.blink` |
 | `copy-on-select` | `copy_on_select` |
 | `mouse-hide-while-typing` | `mouse_hide_while_typing` |
+| `link-url`, `link-osc8` | `link.url`, `link.osc8` (Ghostty needs Ctrl: `link.modifiers = "ctrl"`) |
 | `selection-foreground`, `selection-background` | `colors.selection_foreground`, `colors.selection_background` |
 | `font-feature` | none: dtty does not shape text, so no ligatures are drawn (`-dlig` is already the case) |
 | `font-thicken` | none: Ghostty applies it on macOS only |
@@ -216,10 +227,18 @@ values in the file.
 | Double / triple click | select a word / a line |
 | Ctrl+Alt+left drag | select a rectangle |
 | Middle click | paste the primary selection |
+| Click on a link | open it with `link.command` (the link is underlined while the pointer is over it) |
 | Shift+PageUp / Shift+PageDown, wheel | scroll back |
 
 When a program asks for mouse events (Vim with `mouse=a`, tmux, htop),
-clicks, drags and the wheel go to it; hold Shift to select text anyway.
+clicks, drags and the wheel go to it; hold Shift to select text, or to
+click a link, anyway.
+
+A click on a link opens it when the button is released, as in
+Alacritty: not when the click clears a selection, when it is the second
+click of a double click, or when the pointer moved to another cell
+(that is a drag, which selects). Only links whose URI starts with a
+scheme (`https:`, `file:`...) are opened.
 On the alternate screen of a program that did not ask for them (less,
 man), the wheel sends up and down arrow keys, three a notch.
 
@@ -274,8 +293,9 @@ printf '\e]7501;state=clear\e\\'
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
 | `internal/gui` | SDL3 window, event loop, keys, input method | ported (`internal/gui`) |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
+| `internal/link` | finds the link under the pointer: OSC 8 hyperlinks, URLs (Alacritty's regex and trimming) | new |
 | `internal/status` | OSC 7501 program status records and the title prefix | new |
-| `internal/screen` | cells with resolved colors, cursor, dirty rows, images | new (replaces ng's `screen`) |
+| `internal/screen` | cells with resolved colors, cursor, dirty rows, images, the underlined link | new (replaces ng's `screen`) |
 | `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
 | `internal/pty` | starts the program on a pty (standard library only) | new |
 | `internal/font`, `internal/width`, `internal/atlas` | FreeType/fontconfig glyphs, character widths, glyph atlas | copied (one test format string fixed for Go 1.26 vet) |

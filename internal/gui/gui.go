@@ -63,6 +63,8 @@ type Options struct {
 	// HidePointerWhileTyping hides the mouse pointer when a key is typed,
 	// until the mouse is used again.
 	HidePointerWhileTyping bool
+	// Link configures links under the mouse pointer.
+	Link LinkOptions
 	// Command is the program to run, with its arguments.
 	Command []string
 	// TermName is $TERM for the program.
@@ -704,7 +706,11 @@ func (a *App) terminalChanged() {
 	}
 	a.watchPassword()
 	a.updateBlink()
-	a.updatePointer()
+	// The text under the pointer may have changed (scrolled, rewritten):
+	// look for a link there again, as Alacritty does after each update.
+	if a.findLink() {
+		changed = true
+	}
 	a.updateTitle()
 	// A bell, or a program that started waiting for the user (OSC 7501
 	// blocked, done or error), asks the window manager for attention.

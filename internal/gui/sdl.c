@@ -294,15 +294,19 @@ bool dtty_set_clipboard_text(const char *text, bool primary) {
 	return primary ? SDL_SetPrimarySelectionText(text) : SDL_SetClipboardText(text);
 }
 
-// Shows the text cursor (I-beam) over the grid, or the default arrow
-// while a program takes mouse events.
-void dtty_set_text_cursor(bool text) {
-	static SDL_Cursor *ibeam, *arrow;
-	if (!ibeam)
-		ibeam = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-	if (!arrow)
-		arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-	SDL_Cursor *c = text ? ibeam : arrow;
-	if (c)
-		SDL_SetCursor(c);
+// Sets the mouse pointer: the arrow (0), the I-beam (1) or the hand
+// over a link (2).
+void dtty_set_pointer(int kind) {
+	static SDL_Cursor *cursors[3];
+	static const SDL_SystemCursor ids[3] = {
+		SDL_SYSTEM_CURSOR_DEFAULT,
+		SDL_SYSTEM_CURSOR_TEXT,
+		SDL_SYSTEM_CURSOR_POINTER,
+	};
+	if (kind < 0 || kind > 2)
+		kind = 0;
+	if (!cursors[kind])
+		cursors[kind] = SDL_CreateSystemCursor(ids[kind]);
+	if (cursors[kind])
+		SDL_SetCursor(cursors[kind]);
 }

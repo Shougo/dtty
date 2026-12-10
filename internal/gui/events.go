@@ -64,9 +64,18 @@ func (a *App) handle(e event) bool {
 		a.updateBlink()
 		return true
 	case C.SDL_EVENT_KEY_DOWN:
-		return a.keyDown(e)
+		present := a.keyDown(e)
+		if modifierKey[keys[C.SDL_Scancode(e.scan)]] && a.refreshLink() {
+			// The modifiers that links need (link.modifiers, or Shift
+			// while the program takes mouse events) changed.
+			present = true
+		}
+		return present
 	case C.SDL_EVENT_KEY_UP:
 		a.keyUp(e)
+		if modifierKey[keys[C.SDL_Scancode(e.scan)]] {
+			return a.refreshLink()
+		}
 	case C.SDL_EVENT_TEXT_EDITING:
 		a.editing(e)
 		return true

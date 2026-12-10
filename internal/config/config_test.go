@@ -89,6 +89,7 @@ blink = false
 			Palette:             []Color{0x000000, 0xff0000},
 		},
 		Cursor: Cursor{Style: CursorBar, Blink: false},
+		Link:   Default().Link,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse = %+v\nwant    %+v", got, want)
@@ -193,6 +194,51 @@ func TestCopyOnSelect(t *testing.T) {
 		got, err := Parse([]byte(src))
 		if err != nil || got.CopyOnSelect != want {
 			t.Errorf("Parse(%q).CopyOnSelect = %q, %v; want %q", src, got.CopyOnSelect, err, want)
+		}
+	}
+}
+
+func TestParseLink(t *testing.T) {
+	d := Default().Link
+	if !d.URL || !d.OSC8 || d.Modifiers != 0 || !reflect.DeepEqual(d.Command, []string{"xdg-open"}) {
+		t.Errorf("default link = %+v", d)
+	}
+	cfg, err := Parse([]byte(`
+[link]
+url = false
+osc8 = false
+modifiers = "Ctrl+shift"
+command = ["firefox", "--new-tab"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Link{Modifiers: ModCtrl | ModShift, Command: []string{"firefox", "--new-tab"}}
+	if !reflect.DeepEqual(cfg.Link, want) {
+		t.Errorf("link = %+v, want %+v", cfg.Link, want)
+	}
+	for src, msg := range map[string]string{
+		"[link]\nmodifiers = \"hyper\"": "link.modifiers",
+		"[link]\ncommand = \"\"":        "link.command",
+		"[link]\ncommand = [1]":         "link.command[0]",
+		"[link]\nopen = true":           "open",
+	} {
+		if _, err := Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("Parse(%q) = %v, want an error about %s", src, err, msg)
+		}
+	}
+}
+
+func TestParseMods(t *testing.T) {
+	for in, want := range map[string]Mods{
+		"":              0,
+		"none":          0,
+		"ctrl":          ModCtrl,
+		"control + alt": ModCtrl | ModAlt,
+		"SUPER+shift":   ModSuper | ModShift,
+	} {
+		if got, err := ParseMods(in); err != nil || got != want {
+			t.Errorf("ParseMods(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
 }

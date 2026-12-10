@@ -32,6 +32,12 @@
 //	style = "block"
 //	blink = false
 //
+//	[link]
+//	url = true
+//	osc8 = true
+//	modifiers = ""
+//	command = "xdg-open"
+//
 // The package has no dependency on libghostty or SDL.
 package config
 
@@ -134,6 +140,31 @@ type Cursor struct {
 	Blink bool
 }
 
+// Mods are modifier keys.
+type Mods uint8
+
+const (
+	ModCtrl Mods = 1 << iota
+	ModShift
+	ModAlt
+	ModSuper
+)
+
+// Link is the [link] table: links under the mouse pointer are
+// underlined and open on a click, as with Alacritty's default URL hint.
+type Link struct {
+	// URL finds URLs in the text (Alacritty's default hint regex).
+	URL bool
+	// OSC8 finds hyperlinks made with OSC 8.
+	OSC8 bool
+	// Modifiers must be held for a link to be underlined and opened.
+	// None by default, as in Alacritty; Ghostty asks for Ctrl. While
+	// the program takes mouse events, Shift is needed as well.
+	Modifiers Mods
+	// Command opens a link; the link is its last argument.
+	Command []string
+}
+
 // CopyOnSelect is where a selection made with the mouse is copied.
 type CopyOnSelect string
 
@@ -165,6 +196,7 @@ type Config struct {
 	Font                 Font
 	Colors               Colors
 	Cursor               Cursor
+	Link                 Link
 }
 
 // Default sizes and names, used when the file does not set them.
@@ -188,6 +220,11 @@ func Default() Config {
 		},
 		// Unlike Ghostty, whose cursor blinks by default.
 		Cursor: Cursor{Blink: false},
+		Link: Link{
+			URL:     true,
+			OSC8:    true,
+			Command: []string{"xdg-open"},
+		},
 	}
 }
 
@@ -248,6 +285,12 @@ type file struct {
 		Style *string `toml:"style"`
 		Blink *bool   `toml:"blink"`
 	} `toml:"cursor"`
+	Link struct {
+		URL       *bool   `toml:"url"`
+		OSC8      *bool   `toml:"osc8"`
+		Modifiers *string `toml:"modifiers"`
+		Command   any     `toml:"command"`
+	} `toml:"link"`
 }
 
 // Parse parses the contents of a configuration file. Settings it does
@@ -377,7 +420,52 @@ func Parse(data []byte) (Config, error) {
 	if f.Cursor.Blink != nil {
 		cfg.Cursor.Blink = *f.Cursor.Blink
 	}
+	if f.Link.URL != nil {
+		cfg.Link.URL = *f.Link.URL
+	}
+	if f.Link.OSC8 != nil {
+		cfg.Link.OSC8 = *f.Link.OSC8
+	}
+	if f.Link.Modifiers != nil {
+		m, err := ParseMods(*f.Link.Modifiers)
+		if err != nil {
+			return cfg, fmt.Errorf("link.modifiers: %w", err)
+		}
+		cfg.Link.Modifiers = m
+	}
+	if f.Link.Command != nil {
+		cmd, err := command(f.Link.Command)
+		if err != nil {
+			return cfg, fmt.Errorf("link.%w", err)
+		}
+		cfg.Link.Command = cmd
+	}
 	return cfg, nil
+}
+
+// ParseMods parses modifier names joined by "+": "ctrl", "shift", "alt",
+// "super" (case ignored). "" and "none" are no modifiers.
+func ParseMods(s string) (Mods, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" || s == "none" {
+		return 0, nil
+	}
+	var m Mods
+	for _, name := range strings.Split(s, "+") {
+		switch strings.TrimSpace(name) {
+		case "ctrl", "control":
+			m |= ModCtrl
+		case "shift":
+			m |= ModShift
+		case "alt":
+			m |= ModAlt
+		case "super":
+			m |= ModSuper
+		default:
+			return 0, fmt.Errorf("%q: want ctrl, shift, alt or super, joined by +", name)
+		}
+	}
+	return m, nil
 }
 
 // command accepts "prog arg ..." (split at spaces, no quoting) or

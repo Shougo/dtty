@@ -210,3 +210,49 @@ func TestCursorPadlock(t *testing.T) {
 		}
 	}
 }
+
+// The link under the pointer is underlined in its text color, on its
+// cells only, and the rows of the old link are repainted without it.
+func TestLinkUnderline(t *testing.T) {
+	f := loadFont(t)
+	s := newScreen(10, 2)
+	put(s, 0, 0, "ab cd ef", false)
+	put(s, 1, 0, "gh", false)
+	s.TakeDirty()
+	if !s.SetLink([]screen.Span{{Row: 0, Start: 3, End: 5}, {Row: 1, Start: 0, End: 1}}) {
+		t.Fatal("SetLink reported no change")
+	}
+	if got := s.TakeDirty(); len(got) != 2 {
+		t.Errorf("dirty rows = %v, want [0 1]", got)
+	}
+	p := paintAll(s, f)
+	dump(t, "link", p)
+	t1 := max(1, f.CellH/16)
+	uy := min(f.Baseline+max(1, f.CellH/14), f.CellH-t1)
+	under := func(row, col int) bool {
+		x := col*f.CellW + f.CellW/2
+		r, g, b, _ := p.Img.At(x, row*f.CellH+uy).RGBA()
+		return screen.Color(r>>8<<16|g>>8<<8|b>>8) == s.DefaultFG
+	}
+	for _, c := range []struct {
+		row, col int
+		want     bool
+	}{{0, 2, false}, {0, 3, true}, {0, 4, true}, {0, 5, false}, {1, 0, true}, {1, 1, false}} {
+		if got := under(c.row, c.col); got != c.want {
+			t.Errorf("cell %d,%d underlined = %v, want %v", c.row, c.col, got, c.want)
+		}
+	}
+
+	if s.SetLink([]screen.Span{{Row: 0, Start: 3, End: 5}, {Row: 1, Start: 0, End: 1}}) {
+		t.Error("SetLink of the same spans reported a change")
+	}
+	s.SetLink(nil)
+	for _, r := range s.TakeDirty() {
+		Row(p, s, f, r)
+	}
+	for _, c := range [][2]int{{0, 3}, {1, 0}} {
+		if under(c[0], c[1]) {
+			t.Errorf("cell %v still underlined", c)
+		}
+	}
+}
