@@ -103,7 +103,7 @@ func TestParsePartial(t *testing.T) {
 	if !reflect.DeepEqual(got.Font.Family, []string{"Hack"}) || got.Font.Size != DefaultFontSize ||
 		got.Term != DefaultTerm || got.Colors.Foreground.Set ||
 		!reflect.DeepEqual(got.Command, []string{"zsh", "-i"}) || got.Cursor.Style != CursorDefault ||
-		!got.Cursor.Blink || got.CopyOnSelect != CopyPrimary || !got.MouseHideWhileTyping {
+		got.Cursor.Blink || got.CopyOnSelect != CopyPrimary || !got.MouseHideWhileTyping {
 		t.Errorf("Parse = %+v", got)
 	}
 }

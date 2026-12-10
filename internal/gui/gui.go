@@ -52,8 +52,9 @@ type Options struct {
 	CursorText *screen.Color
 	// CursorStyle is the default cursor shape, or nil for a block.
 	CursorStyle *screen.CursorShape
-	// CursorBlink is whether the cursor blinks, unless a program asks
-	// for a steady one.
+	// CursorBlink is whether the cursor may blink. When true it blinks
+	// unless a program asks for a steady one (DECSCUSR); when false it
+	// never blinks, whatever programs ask.
 	CursorBlink bool
 	// Selection are the colors of selected text.
 	Selection vt.SelectionColors
@@ -532,7 +533,7 @@ func (a *App) wait(ev *C.SDL_Event) bool {
 // (see resetBlink).
 func (a *App) updateBlink() {
 	c := a.scr.Cursor
-	if !c.Blink || !c.Visible || !a.focused {
+	if !a.opt.CursorBlink || !c.Blink || !c.Visible || !a.focused {
 		if a.blinkOff {
 			a.blinkOff = false
 			a.drawn = true

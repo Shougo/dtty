@@ -30,7 +30,7 @@
 //
 //	[cursor]
 //	style = "block"
-//	blink = true
+//	blink = false
 //
 // The package has no dependency on libghostty or SDL.
 package config
@@ -128,8 +128,9 @@ const (
 // Cursor is the [cursor] table.
 type Cursor struct {
 	Style CursorStyle
-	// Blink is whether the cursor blinks unless a program asks for a
-	// steady one.
+	// Blink is whether the cursor may blink. True: it blinks unless a
+	// program asks for a steady one (DECSCUSR). False (the default): it
+	// never blinks, even when a program asks.
 	Blink bool
 }
 
@@ -185,8 +186,8 @@ func Default() Config {
 			Family: []string{"monospace"},
 			Size:   DefaultFontSize,
 		},
-		// As Ghostty: the cursor blinks unless a program asks otherwise.
-		Cursor: Cursor{Blink: true},
+		// Unlike Ghostty, whose cursor blinks by default.
+		Cursor: Cursor{Blink: false},
 	}
 }
 

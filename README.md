@@ -154,7 +154,7 @@ palette = [
 
 [cursor]
 style = "block"          # bar, underline, block_hollow
-blink = true
+blink = false
 ```
 
 | Key | Default | Meaning |
@@ -176,7 +176,7 @@ blink = true
 | `colors.selection_background` | text color of the cell | selected text background |
 | `colors.palette` | libghostty's | palette entries from index 0 (16 for the ANSI colors, up to 256) |
 | `cursor.style` | `block` | cursor shape at start and after a program resets it (DECSCUSR 0) |
-| `cursor.blink` | `true` | whether the cursor blinks, unless a program asks for a steady one |
+| `cursor.blink` | `false` | `true`: the cursor blinks unless a program asks for a steady one (DECSCUSR); `false`: it never blinks, even when a program asks (Ghostty's default is to blink) |
 
 From a Ghostty configuration:
 
