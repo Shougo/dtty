@@ -114,6 +114,35 @@ func TestFallbackFitsCells(t *testing.T) {
 	}
 }
 
+// A CJK font gives ↑ (East Asian Ambiguous) a full-width advance although
+// its ink is narrow. In one cell it keeps its size, measured by its ink,
+// instead of being shrunk to fit the advance into the cell.
+func TestNarrowInkInOneCell(t *testing.T) {
+	s, err := NewSet("Courier 10 Pitch,Noto Sans Mono CJK JP:h15", "", 96, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer s.Close()
+	for _, ch := range []string{"↑", "↓", "│"} {
+		f, _ := s.faceFor([]rune(ch)[0], 0, 1, false)
+		if f == nil || !strings.Contains(f.path, "CJK") {
+			t.Skip("Noto Sans Mono CJK JP not installed")
+		}
+		g := s.Glyph(ch, 0, 1)
+		checkFits(t, s, g, 1, ch)
+		if g.Wide {
+			t.Errorf("%s marked Wide", ch)
+		}
+		if g.H < s.CellH*3/4 {
+			t.Errorf("%s is %d pixels tall in a %d pixel cell: shrunk", ch, g.H, s.CellH)
+		}
+		left, right := g.X, s.CellW-(g.X+g.W)
+		if d := left - right; d > 1 || d < -1 {
+			t.Errorf("%s not centered: left %d right %d", ch, left, right)
+		}
+	}
+}
+
 func TestGuifontwide(t *testing.T) {
 	s, err := NewSet("Courier 10 Pitch,monospace:h11", "IPAGothic,Noto Sans Mono CJK JP", 96, 2)
 	if err != nil {

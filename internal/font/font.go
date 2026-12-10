@@ -706,13 +706,14 @@ func (s *Set) cached(k glyphKey) *Glyph {
 const wideInk = 1.25
 
 // extent is the horizontal box of a glyph at the current size, in pixels
-// from its origin: the advance, widened to cover ink that sticks out.
-func extent(f *face) (left, right float64) {
+// from its origin: the advance, widened to cover ink that sticks out. ink
+// is the box of the ink alone (empty, inkL == inkR, for a blank glyph).
+func extent(f *face) (left, right, inkL, inkR float64) {
 	slot := C.ng_slot(f.ft)
 	adv := float64(slot.advance.x) / 64
-	inkL := float64(slot.metrics.horiBearingX) / 64
-	inkR := inkL + float64(slot.metrics.width)/64
-	return math.Min(0, inkL) * f.px, math.Max(adv, inkR) * f.px
+	inkL = float64(slot.metrics.horiBearingX) / 64
+	inkR = inkL + float64(slot.metrics.width)/64
+	return math.Min(0, inkL) * f.px, math.Max(adv, inkR) * f.px, inkL * f.px, inkR * f.px
 }
 
 // spacing reports whether r, after the first character of a cell, takes
@@ -723,9 +724,10 @@ func spacing(r rune) bool { return width.Rune(r, false) > 0 }
 
 // layoutBox returns the horizontal box of text at the current size, in
 // pixels from the origin of its first character: the characters that take
-// space are laid out one after another by their advances. ok is false
-// when the first character cannot be loaded.
-func (s *Set) layoutBox(f *face, text string) (left, right float64, ok bool) {
+// space are laid out one after another by their advances. ink is the box
+// of the ink alone. ok is false when the first character cannot be
+// loaded.
+func (s *Set) layoutBox(f *face, text string) (box, ink hbox, ok bool) {
 	pen := 0.0
 	for i, r := range text {
 		if i > 0 && !spacing(r) {
@@ -737,19 +739,36 @@ func (s *Set) layoutBox(f *face, text string) (left, right float64, ok bool) {
 		}
 		if C.ng_ft_load(f.ft, gi, f.loadFlags, 0, 0) != 0 {
 			if i == 0 {
-				return 0, 0, false
+				return hbox{}, hbox{}, false
 			}
 			continue
 		}
-		lo, hi := extent(f)
+		lo, hi, inkL, inkR := extent(f)
+		b, k := hbox{pen + lo, pen + hi}, hbox{pen + inkL, pen + inkR}
 		if i == 0 {
-			left, right = lo, hi
+			box, ink = b, k
 		} else {
-			left, right = math.Min(left, pen+lo), math.Max(right, pen+hi)
+			box, ink = box.union(b), ink.union(k)
 		}
 		pen += float64(C.ng_slot(f.ft).advance.x) / 64 * f.px
 	}
-	return left, right, true
+	return box, ink, true
+}
+
+// hbox is a horizontal extent in pixels.
+type hbox struct{ l, r float64 }
+
+func (b hbox) w() float64 { return b.r - b.l }
+
+// union is the box covering b and o. An empty box (no ink) adds nothing.
+func (b hbox) union(o hbox) hbox {
+	switch {
+	case o.w() <= 0:
+		return b
+	case b.w() <= 0:
+		return o
+	}
+	return hbox{math.Min(b.l, o.l), math.Max(b.r, o.r)}
 }
 
 func (s *Set) render(text string, style Style, cells int, spill bool) *Glyph {
@@ -782,9 +801,11 @@ func (s *Set) render(text string, style Style, cells int, spill bool) *Glyph {
 		// From the cell's left edge, as a terminal draws it.
 		originX = max(0, int(math.Round(-boxL*scale)))
 	case !primary || cells != 1 || wide:
-		// Center the glyph's box inside the cells.
+		// Center the glyph's box inside the cells. The origin may be left
+		// of the cells when the box is the ink of a glyph whose advance is
+		// wider than its ink (see fit); the ink is still inside.
 		w := (boxR - boxL) * scale
-		originX = max(0, int(math.Round((float64(availW)-w)/2-boxL*scale)))
+		originX = int(math.Round((float64(availW)-w)/2 - boxL*scale))
 	}
 	canvas := newCanvas(availW, s.CellH)
 	s.drawText(canvas, f, text, originX, s.baselineFor(f, primary))
@@ -798,18 +819,27 @@ func (s *Set) render(text string, style Style, cells int, spill bool) *Glyph {
 // height, and whether a one-cell glyph is a wide symbol. Glyphs from the
 // primary font in a single cell are trusted (scale 1) so that their
 // hinting is not disturbed, unless they are wide symbols.
+//
+// A one-cell glyph is measured by its ink, not its advance: a CJK font
+// gives symbols such as ↑ or │ (East Asian Ambiguous) a full-width
+// advance although their ink is narrow, and the advance would shrink them
+// to about half their size. Its ink is centered in the cell. Glyphs over
+// more cells keep the advance, so that CJK characters line up.
 func (s *Set) fit(f *face, text string, primary bool, cells, availW int) (boxL, boxR, scale float64, wide bool) {
 	boxL, boxR, scale = 0, float64(s.CellW), 1
-	l, r, ok := s.layoutBox(f, text)
+	box, ink, ok := s.layoutBox(f, text)
 	if !ok {
 		return boxL, boxR, scale, false
 	}
-	boxL, boxR = l, r
-	wide = cells == 1 && boxR-boxL > wideInk*float64(s.CellW)
+	if cells == 1 && ink.w() > 0 {
+		box = ink
+	}
+	boxL, boxR = box.l, box.r
+	wide = cells == 1 && box.w() > wideInk*float64(s.CellW)
 	if primary && cells == 1 && !wide {
 		return boxL, boxR, scale, wide
 	}
-	if w := boxR - boxL; w > float64(availW) {
+	if w := box.w(); w > float64(availW) {
 		scale = math.Min(scale, float64(availW)/w)
 	}
 	var asc, desc C.long
