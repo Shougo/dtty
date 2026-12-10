@@ -143,6 +143,49 @@ func TestEncodeKey(t *testing.T) {
 	}
 }
 
+// Enter and Tab with Ctrl, Shift or Super are sent as xterm sends them
+// without modifyOtherKeys, not as CSI 27;mods;13~, unless the program
+// asked for extended keys.
+func TestEncodeModifiedEnterAndTab(t *testing.T) {
+	enter := func(m Mods) KeyEvent { return KeyEvent{Key: ghostty.KeyEnter, Mods: m} }
+	tab := func(m Mods) KeyEvent { return KeyEvent{Key: ghostty.KeyTab, Mods: m} }
+	tests := []struct {
+		name  string
+		setup string
+		ev    KeyEvent
+		want  string
+	}{
+		{"ctrl+enter", "", enter(ModCtrl), "\r"},
+		{"shift+enter", "", enter(ModShift), "\r"},
+		{"super+enter", "", enter(ModSuper), "\r"},
+		{"ctrl+shift+enter", "", enter(ModCtrl | ModShift), "\r"},
+		{"alt+enter", "", enter(ModAlt), "\x1b\r"},
+		{"ctrl+alt+enter", "", enter(ModCtrl | ModAlt), "\x1b\r"},
+		{"ctrl+tab", "", tab(ModCtrl), "\t"},
+		{"shift+tab", "", tab(ModShift), "\x1b[Z"},
+		{"ctrl+shift+tab", "", tab(ModCtrl | ModShift), "\x1b[Z"},
+		{"alt+tab", "", tab(ModAlt), "\x1b\t"},
+		// modifyOtherKeys mode 2 (Vim asks for it).
+		{"ctrl+enter mok2", "\x1b[>4;2m", enter(ModCtrl), "\x1b[27;5;13~"},
+		{"shift+enter mok2", "\x1b[>4;2m", enter(ModShift), "\x1b[27;2;13~"},
+		{"ctrl+tab mok2", "\x1b[>4;2m", tab(ModCtrl), "\x1b[27;5;9~"},
+		// Kitty keyboard protocol (disambiguate).
+		{"ctrl+enter kitty", "\x1b[>1u", enter(ModCtrl), "\x1b[13;5u"},
+		{"shift+enter kitty", "\x1b[>1u", enter(ModShift), "\x1b[13;2u"},
+	}
+	for _, tt := range tests {
+		vt := newTerm(t, nil)
+		vt.Write([]byte(tt.setup))
+		got, err := vt.EncodeKey(tt.ev)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if string(got) != tt.want {
+			t.Errorf("%s = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestEncodePasteAndFocus(t *testing.T) {
 	vt := newTerm(t, nil)
 	if got, _ := vt.EncodePaste([]byte("a\nb")); string(got) != "a\rb" {

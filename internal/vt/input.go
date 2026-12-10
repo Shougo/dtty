@@ -37,6 +37,64 @@ func (vt *Terminal) EncodeKey(e KeyEvent) ([]byte, error) {
 	if err := vt.enc.SetFromTerminal(vt.t); err != nil {
 		return nil, err
 	}
+	if m, ok := legacyMods(e); ok {
+		legacy, err := vt.legacyKeys()
+		if err != nil {
+			return nil, err
+		}
+		if legacy {
+			e.Mods = m
+		}
+	}
+	return vt.encode(e)
+}
+
+// legacyMods returns the modifiers that Enter and Tab are sent with when
+// the program asked for no extended keys, and whether e is such a key.
+//
+// libghostty, like Ghostty, sends Ctrl, Shift or Super with Enter and
+// Ctrl or Super with Tab as CSI 27;mods;13~ (or ;9~) even then. xterm
+// sends them so only with modifyOtherKeys, and plain CR or TAB without
+// it. A shell that did not ask for them reads the start of the sequence
+// as an unknown key and types the rest: Ctrl+Enter put ";5;13~" on the
+// zsh command line. (Ghostty itself binds Ctrl+Enter to fullscreen by
+// default, so its shell never sees it.) Alt still prefixes ESC, and
+// Shift+Tab stays CSI Z, as in xterm.
+func legacyMods(e KeyEvent) (Mods, bool) {
+	const extra = ModCtrl | ModShift | ModSuper
+	if e.Release || e.Mods&extra == 0 {
+		return 0, false
+	}
+	keep := ModAlt
+	switch e.Key {
+	case ghostty.KeyEnter:
+	case ghostty.KeyTab:
+		if e.Mods&ModShift != 0 {
+			keep = ModShift
+		}
+	default:
+		return 0, false
+	}
+	// Lock keys and the sides of the kept modifiers stay as they were.
+	return e.Mods&^(extra|ModAlt) | e.Mods&keep, true
+}
+
+// legacyKeys reports whether keys are sent in the legacy encoding: the
+// program turned on neither the Kitty keyboard protocol nor xterm's
+// modifyOtherKeys mode 2. libghostty has no getter for modifyOtherKeys,
+// so it is read from how Alt+Enter is encoded: ESC CR normally, CSI
+// 27;3;13~ in mode 2. Call it after SetFromTerminal.
+func (vt *Terminal) legacyKeys() (bool, error) {
+	flags, err := vt.t.KittyKeyboardFlags()
+	if err != nil || flags != ghostty.KittyKeyDisabled {
+		return false, err
+	}
+	b, err := vt.encode(KeyEvent{Key: ghostty.KeyEnter, Mods: ModAlt})
+	return string(b) == "\x1b\r", err
+}
+
+// encode encodes e with the encoder's current options.
+func (vt *Terminal) encode(e KeyEvent) ([]byte, error) {
 	action := ghostty.KeyActionPress
 	switch {
 	case e.Release:
