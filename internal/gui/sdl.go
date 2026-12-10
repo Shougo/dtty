@@ -45,6 +45,12 @@ type event struct {
 	editStart, editLength int
 }
 
+// eventType is e's type, read without flatten, which allocates: the
+// type is the first member of every event in the union.
+func eventType(e *C.SDL_Event) uint32 {
+	return *(*uint32)(unsafe.Pointer(e))
+}
+
 func flatten(e *C.SDL_Event) event {
 	var o C.dtty_event
 	C.dtty_flatten(e, &o)

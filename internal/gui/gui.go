@@ -636,7 +636,7 @@ func (a *App) coalesce(ev *C.SDL_Event) (present, closed bool) {
 	a.termMu.Unlock()
 	defer a.termMu.Lock()
 	for time.Now().Before(deadline) && waitSDL(ev, quietMs) {
-		if flatten(ev).typ == wakeType {
+		if eventType(ev) == wakeType {
 			if a.takeOutput() {
 				return present, true
 			}
