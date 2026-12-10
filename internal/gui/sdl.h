@@ -26,7 +26,7 @@ typedef struct {
 void dtty_flatten(const SDL_Event *e, dtty_event *o);
 char *dtty_event_text(const SDL_Event *e);
 bool dtty_set_text_input_area(SDL_Window *w, int x, int y, int width, int height, int cursor);
-bool dtty_init(void);
+bool dtty_init(const char *app_id);
 void dtty_wake(void);
 Uint32 dtty_get_wake_type(void);
 int dtty_wait(SDL_Event *e);

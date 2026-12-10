@@ -74,6 +74,8 @@ type Options struct {
 	// of output, time spent parsing, copying cells, painting and
 	// presenting, cgo calls), or nil.
 	Stats io.Writer
+	// AppID is the Wayland app_id and X11 WM_CLASS; "" for "dtty".
+	AppID string
 }
 
 // App is the running terminal window. Everything is owned by the main
@@ -216,7 +218,14 @@ func Run(opt Options) error {
 		a.scr.CursorText, a.scr.HasCursorText = *opt.CursorText, true
 	}
 
-	if !C.dtty_init() {
+	appID := "dtty"
+	if opt.AppID != "" {
+		appID = opt.AppID
+	}
+	cAppID := C.CString(appID)
+	ok := C.dtty_init(cAppID)
+	C.free(unsafe.Pointer(cAppID))
+	if !ok {
 		return sdlError("SDL_Init")
 	}
 	defer C.SDL_Quit()

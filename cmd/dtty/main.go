@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-e command [args...]]
+//	dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-class app_id] [-e command [args...]]
 //
 // For measuring (see scripts/bench): -stats prints counts of the work
 // done when dtty exits; -cpuprofile, -memprofile and -exectrace write
@@ -30,6 +30,7 @@ func main() {
 	configPath := flag.String("config", "", "configuration file (default $XDG_CONFIG_HOME/dtty/config.toml)")
 	fontSpec := flag.String("font", "", `font list, as "Family One,Family Two:h11" (overrides [font] in the file)`)
 	term := flag.String("term", "", "$TERM for the program (overrides term in the file)")
+	class := flag.String("class", "", `app_id (Wayland) and WM_CLASS (X11) of the window (default "dtty")`)
 	geometry := flag.String("geometry", "80x24", "initial size in cells, COLSxROWS")
 	trace := flag.Bool("trace", false, "print startup steps to stderr")
 	exec := flag.Bool("e", false, "run the remaining arguments as the command")
@@ -105,6 +106,7 @@ func main() {
 	if *stats {
 		opt.Stats = os.Stderr
 	}
+	opt.AppID = *class
 	stop, err := startProfiles(*cpuProfile, *execTrace)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty:", err)

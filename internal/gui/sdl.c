@@ -97,10 +97,10 @@ static void dtty_drop_empty_locale(void) {
 	}
 }
 
-bool dtty_init(void) {
+bool dtty_init(const char *app_id) {
 	dtty_drop_empty_locale();
 	// The identifier becomes the Wayland app_id and the X11 WM_CLASS.
-	SDL_SetAppMetadata("dtty", NULL, "dtty");
+	SDL_SetAppMetadata("dtty", NULL, app_id);
 	// Prefer Wayland, then X11. SDL may otherwise pick XWayland on
 	// compositors without the FIFO protocols (a concern for games that
 	// present with vsync, which dtty does not), and XWayland made SDL's
