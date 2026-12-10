@@ -157,6 +157,8 @@ type App struct {
 	// pending is a key press waiting for its text (SDL_EVENT_TEXT_INPUT),
 	// to be encoded together.
 	pending *vt.KeyEvent
+	// inputAt is when input was last sent to the program (see coalesce).
+	inputAt time.Time
 	// suppressText drops the next text event: the key press was already
 	// sent (a Ctrl or Alt chord).
 	suppressText bool
@@ -436,6 +438,9 @@ func (a *App) stopProgram() {
 const (
 	quietMs  = 4
 	maxDelay = 16 * time.Millisecond
+	// inputEcho is how long after input output is taken as its answer
+	// and presented without coalescing.
+	inputEcho = 50 * time.Millisecond
 )
 
 func (a *App) loop() error {
@@ -610,7 +615,15 @@ func (a *App) resetBlink() {
 
 // coalesce handles the events that follow a paint within quietMs of each
 // other, for at most maxDelay, so that they are presented together.
+//
+// Output soon after input (echo, an editor's answer to a key) is
+// presented at once instead: under ntw the wait made a typed character
+// appear 6 ms later (7.9 ms against 1.8 ms from the key press), as the
+// key's release, arriving within the wait, started it again.
 func (a *App) coalesce(ev *C.SDL_Event) (present, closed bool) {
+	if time.Since(a.inputAt) < inputEcho {
+		return false, false
+	}
 	deadline := time.Now().Add(maxDelay)
 	for time.Now().Before(deadline) && a.waitEvent(ev, quietMs) {
 		p, closed := a.drain(ev)

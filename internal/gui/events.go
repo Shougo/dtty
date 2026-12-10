@@ -7,6 +7,7 @@ package gui
 import "C"
 
 import (
+	"time"
 	"unicode/utf8"
 	"unsafe"
 
@@ -101,6 +102,7 @@ func (a *App) handle(e event) bool {
 // send writes input for the program to the pty.
 func (a *App) send(b []byte) {
 	if len(b) > 0 {
+		a.inputAt = time.Now()
 		a.master.Write(b)
 	}
 }
