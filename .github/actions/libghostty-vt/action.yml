@@ -15,7 +15,7 @@ inputs:
     required: true
   ghostty-ref:
     description: Ghostty tag that libghostty-vt is built from.
-    default: vt-1.0.2
+    default: vt-1.1.0
   zig-version:
     description: Zig version. libghostty-vt fails with other minor versions.
     default: 0.17.1

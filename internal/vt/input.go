@@ -81,16 +81,14 @@ func legacyMods(e KeyEvent) (Mods, bool) {
 
 // legacyKeys reports whether keys are sent in the legacy encoding: the
 // program turned on neither the Kitty keyboard protocol nor xterm's
-// modifyOtherKeys mode 2. libghostty has no getter for modifyOtherKeys,
-// so it is read from how Alt+Enter is encoded: ESC CR normally, CSI
-// 27;3;13~ in mode 2. Call it after SetFromTerminal.
+// modifyOtherKeys mode 2.
 func (vt *Terminal) legacyKeys() (bool, error) {
 	flags, err := vt.t.KittyKeyboardFlags()
 	if err != nil || flags != ghostty.KittyKeyDisabled {
 		return false, err
 	}
-	b, err := vt.encode(KeyEvent{Key: ghostty.KeyEnter, Mods: ModAlt})
-	return string(b) == "\x1b\r", err
+	state2, err := vt.t.ModifyOtherKeysState2()
+	return !state2, err
 }
 
 // encode encodes e with the encoder's current options.

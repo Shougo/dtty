@@ -48,7 +48,7 @@ func versionString(override string, bi *debug.BuildInfo) string {
 }
 
 // versionLine is what dtty -version prints, for example
-// "dtty v0.1.0 (go1.26.0, libghostty-vt 1.0.2)".
+// "dtty v0.1.0 (go1.26.0, libghostty-vt 1.1.0)".
 func versionLine() string {
 	bi, _ := debug.ReadBuildInfo()
 	extra := []string{}

@@ -169,6 +169,8 @@ func TestEncodeModifiedEnterAndTab(t *testing.T) {
 		{"ctrl+enter mok2", "\x1b[>4;2m", enter(ModCtrl), "\x1b[27;5;13~"},
 		{"shift+enter mok2", "\x1b[>4;2m", enter(ModShift), "\x1b[27;2;13~"},
 		{"ctrl+tab mok2", "\x1b[>4;2m", tab(ModCtrl), "\x1b[27;5;9~"},
+		{"ctrl+enter mok2 off", "\x1b[>4;2m\x1b[>4m", enter(ModCtrl), "\r"},
+		{"ctrl+enter mok2 reset", "\x1b[>4;2m\x1b[!p", enter(ModCtrl), "\r"},
 		// Kitty keyboard protocol (disambiguate).
 		{"ctrl+enter kitty", "\x1b[>1u", enter(ModCtrl), "\x1b[13;5u"},
 		{"shift+enter kitty", "\x1b[>1u", enter(ModShift), "\x1b[13;2u"},

@@ -53,10 +53,10 @@ The Go bindings are [go-libghostty](https://github.com/mitchellh/go-libghostty)
 
 libghostty-vt has no prebuilt Linux packages, so build it from the Ghostty
 source tree. It must be built with Zig 0.17; other minor versions fail.
-This was confirmed with **Zig 0.17.1** and the tag **`vt-1.0.2`**.
+This was confirmed with **Zig 0.17.1** and the tag **`vt-1.1.0`**.
 
 ```sh
-git clone --depth 1 --branch vt-1.0.2 https://github.com/ghostty-org/ghostty
+git clone --depth 1 --branch vt-1.1.0 https://github.com/ghostty-org/ghostty
 cd ghostty
 zig build -Demit-lib-vt -Doptimize=ReleaseFast --prefix "$HOME/.local/libghostty-vt"
 ```
