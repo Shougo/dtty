@@ -67,6 +67,8 @@ func (a *App) handle(e event) bool {
 		return a.mouseUp(e)
 	case C.SDL_EVENT_MOUSE_MOTION:
 		return a.mouseMotion(e)
+	case C.SDL_EVENT_WINDOW_MOUSE_LEAVE:
+		return a.mouseLeft()
 	}
 	return false
 }

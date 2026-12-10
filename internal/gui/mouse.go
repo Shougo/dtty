@@ -165,6 +165,13 @@ func (a *App) mouseUp(e event) bool {
 	if btn != vt.MouseLeft || !a.mouse.selecting {
 		return false
 	}
+	a.endSelection(x, a.edgeY(y))
+	return true
+}
+
+// endSelection ends a selection gesture at (x, y) and copies what it
+// selected.
+func (a *App) endSelection(x, y float64) {
 	a.mouse.selecting = false
 	a.mouse.autoscrollAt = time.Time{}
 	selected, err := a.term.SelectRelease(x, y, a.geometry())
@@ -174,6 +181,43 @@ func (a *App) mouseUp(e event) bool {
 	if selected {
 		a.copyOnSelect()
 	}
+	a.terminalChanged()
+}
+
+// edgeY moves a pointer at the top or bottom edge of the window to just
+// outside it, so that dragging a selection there scrolls. SDL clamps the
+// pointer to the window on Wayland (it cannot capture the mouse there),
+// so a drag past the edge reports y = 0 or the last pixel row, never a
+// position outside, and libghostty's autoscroll, which starts outside
+// the window, would never start.
+func (a *App) edgeY(y float64) float64 {
+	edge := float64(max(2, a.fonts.CellH/4))
+	switch {
+	case y < edge:
+		return -1
+	case y >= float64(a.pixH)-edge:
+		return float64(a.pixH) + 1
+	}
+	return y
+}
+
+// mouseLeft handles the pointer leaving the window. During a selection
+// drag the compositor may stop sending motion once the pointer is over
+// another window, so the pointer is taken to be past the nearer edge, and
+// autoscroll goes on until the button is released.
+func (a *App) mouseLeft() bool {
+	if !a.mouse.selecting || a.fonts == nil {
+		return false
+	}
+	y := -1.0
+	if a.mouse.y > float64(a.pixH)/2 {
+		y = float64(a.pixH) + 1
+	}
+	a.mouse.y = y
+	if err := a.term.SelectDrag(a.mouse.x, y, a.mouse.rect, a.geometry()); err != nil {
+		fmt.Fprintln(os.Stderr, "dtty: select:", err)
+	}
+	a.updateAutoscroll()
 	a.terminalChanged()
 	return true
 }
@@ -187,7 +231,15 @@ func (a *App) mouseMotion(e event) bool {
 	x, y := a.toPixels(e.x, e.y)
 	a.mouse.x, a.mouse.y = x, y
 	m := mods(e.mod)
+	if a.mouse.selecting && e.state&(1<<(C.SDL_BUTTON_LEFT-1)) == 0 {
+		// The release happened where dtty did not see it (over another
+		// window): end the selection now.
+		a.endSelection(x, y)
+		return true
+	}
 	if a.mouse.selecting {
+		y = a.edgeY(y)
+		a.mouse.y = y
 		if err := a.term.SelectDrag(x, y, a.mouse.rect, a.geometry()); err != nil {
 			fmt.Fprintln(os.Stderr, "dtty: select:", err)
 		}
