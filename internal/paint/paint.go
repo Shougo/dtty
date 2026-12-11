@@ -1,5 +1,5 @@
 // Package paint turns screen state into drawing operations. It is shared
-// by the SDL renderer and the image renderer used in tests, so what the
+// by the window (OpenGL, internal/glr) and the image renderer used in tests, so what the
 // tests see is what the window shows.
 //
 // Ported from ng (github.com/Shougo/ng, internal/paint), with ng's

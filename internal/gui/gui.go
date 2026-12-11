@@ -1,7 +1,7 @@
-// Package gui is dtty's window: SDL3 for the window, input and drawing
-// (with SDL_Renderer, so it runs on OpenGL, Vulkan or SDL's software
-// renderer under xrdp), package vt for the terminal state and package
-// paint for what to draw.
+// Package gui is dtty's window: SDL3 for the window and input, package
+// glr for drawing with OpenGL 3.3 (Mesa's llvmpipe where there is no
+// GPU), package vt for the terminal state and package paint for what to
+// draw.
 //
 // The window, input method and drawing code are ported from ng
 // (github.com/Shougo/ng, internal/gui); ng's Neovim connection is replaced
@@ -28,6 +28,7 @@ import (
 
 	"github.com/Shougo/dtty/internal/atlas"
 	"github.com/Shougo/dtty/internal/font"
+	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/paint"
 	"github.com/Shougo/dtty/internal/pty"
 	"github.com/Shougo/dtty/internal/screen"
@@ -110,20 +111,18 @@ type App struct {
 	term *vt.Terminal
 	scr  *screen.Screen
 
-	win       *C.SDL_Window
-	ren       *C.SDL_Renderer
-	screenTex *C.SDL_Texture
-	texW      int
-	texH      int
-	atlasTex  *C.SDL_Texture
+	win *C.SDL_Window
+	glc C.SDL_GLContext
+	// gl draws the window (see render.go).
+	gl        *glr.Renderer
+	screenTex *glr.Texture
+	atlasTex  *glr.Texture
 	packer    *atlas.Packer
 	glyphs    map[*font.Glyph]rect
 	upload    []byte
-	verts     []C.SDL_Vertex
-	idx       []C.int
 	// textTex is the text in layered mode (see paintDirty), when
 	// screenTex holds only the backgrounds.
-	textTex *C.SDL_Texture
+	textTex *glr.Texture
 	layered bool
 
 	fonts      *font.Set
@@ -165,7 +164,7 @@ type App struct {
 
 	// imageTex are the textures of the images on screen; imageGen is the
 	// screen.ImageGen they were last checked against.
-	imageTex map[*screen.Bitmap]*C.SDL_Texture
+	imageTex map[*screen.Bitmap]*glr.Texture
 	imageGen uint64
 	// animAt is when the next frame of an animated image is due.
 	animAt time.Time
@@ -205,7 +204,7 @@ func Run(opt Options) error {
 	a := &App{
 		opt:        opt,
 		glyphs:     map[*font.Glyph]rect{},
-		imageTex:   map[*screen.Bitmap]*C.SDL_Texture{},
+		imageTex:   map[*screen.Bitmap]*glr.Texture{},
 		focused:    true,
 		exited:     make(chan struct{}),
 		trace:      opt.Trace,
@@ -289,11 +288,11 @@ func Run(opt Options) error {
 		f, err := font.NewSet(opt.Font, opt.FontWide, fontDPI, opt.Linespace)
 		fontsDone <- loaded{f, err}
 	}()
-	gl := bool(C.dtty_preload_gl())
-	if gl {
-		defer C.SDL_GL_UnloadLibrary()
-		a.mark("opengl library loaded")
+	if !C.dtty_preload_gl() {
+		return sdlError("SDL_GL_LoadLibrary")
 	}
+	defer C.SDL_GL_UnloadLibrary()
+	a.mark("opengl library loaded")
 	fl := <-fontsDone
 	if fl.err != nil {
 		return fl.err
@@ -304,23 +303,26 @@ func Run(opt Options) error {
 
 	w, h := a.windowSize(float64(guessDensity))
 	title := C.CString("dtty")
-	a.win = C.dtty_create_window(title, C.int(w), C.int(h), C.bool(gl))
+	a.win = C.dtty_create_window(title, C.int(w), C.int(h))
 	C.free(unsafe.Pointer(title))
 	if a.win == nil {
 		return sdlError("SDL_CreateWindow")
 	}
 	defer C.SDL_DestroyWindow(a.win)
 	a.mark(fmt.Sprintf("window created (%dx%d, scale %.2f, density %.2f)", w, h, float64(guessScale), float64(guessDensity)))
-	a.ren = C.SDL_CreateRenderer(a.win, nil)
-	if a.ren == nil {
-		return sdlError("SDL_CreateRenderer")
+	if a.glc = C.dtty_gl_context(a.win); a.glc == nil {
+		return sdlError("SDL_GL_CreateContext (OpenGL 3.3 core)")
 	}
-	defer C.SDL_DestroyRenderer(a.ren)
+	defer C.SDL_GL_DestroyContext(a.glc)
+	a.mark("opengl context created")
+	if a.gl, err = glr.New(C.dtty_gl_getproc(), glCacheDir()); err != nil {
+		return err
+	}
 	defer a.forgetImageTextures()
-	if a.atlasTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_STATIC, atlasSize, atlasSize); a.atlasTex == nil {
-		return sdlError("atlas texture")
+	if a.atlasTex = a.gl.NewTexture(atlasSize, atlasSize, false, nil); a.atlasTex == nil {
+		return errors.New("glr: cannot make the glyph atlas texture")
 	}
-	a.mark("renderer created (" + C.GoString(C.SDL_GetRendererName(a.ren)) + ")")
+	a.mark("renderer created (" + a.gl.Info + ")")
 
 	if dpi := a.dpi(); dpi != a.fontDPI {
 		if err := a.loadFontsAt(dpi); err != nil {

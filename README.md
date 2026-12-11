@@ -17,8 +17,9 @@ The window, input method and drawing code come from
 Each [release](https://github.com/Shougo/dtty/releases) has archives for
 Linux on x86-64 (`amd64`) and ARM64 (`arm64`), so you do not need Zig or
 libghostty-vt. libghostty-vt and SDL3 are linked in; the binary needs
-glibc 2.35 or newer (Ubuntu 22.04, Debian 12, or newer) and FreeType and
-fontconfig, which every desktop has.
+glibc 2.35 or newer (Ubuntu 22.04, Debian 12, or newer), FreeType and
+fontconfig, which every desktop has, and OpenGL 3.3 (any GPU driver of
+the last decade, or Mesa's llvmpipe without a GPU).
 
 ```sh
 tar -xzf dtty-v*-linux-amd64.tar.gz
@@ -38,7 +39,7 @@ To build from source:
 | [Zig](https://ziglang.org/) | **0.17.x** (built with 0.17.1) | building libghostty-vt once |
 | pkg-config | any | finding the C libraries from cgo |
 | C compiler | any (gcc or clang) | cgo |
-| [SDL](https://www.libsdl.org/) | 3.2 or newer | window, input, drawing |
+| [SDL](https://www.libsdl.org/) | 3.2 or newer | window, input, OpenGL context |
 | FreeType, fontconfig | any | fonts |
 
 On Arch Linux: `pacman -S go zig sdl3 freetype2 fontconfig pkgconf gcc`
@@ -297,6 +298,7 @@ printf '\e]7501;state=clear\e\\'
 | `internal/status` | OSC 7501 program status records and the title prefix | new |
 | `internal/screen` | cells with resolved colors, cursor, dirty rows, images, the underlined link | new (replaces ng's `screen`) |
 | `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
+| `internal/glr` | OpenGL 3.3 drawing of rectangles from textures, one instanced draw per batch; caches the shader program in `~/.cache/dtty` | new (to be ported to ng) |
 | `internal/pty` | starts the program on a pty (standard library only) | new |
 | `internal/font`, `internal/width`, `internal/atlas` | FreeType/fontconfig glyphs, character widths, glyph atlas | copied (one test format string fixed for Go 1.26 vet) |
 

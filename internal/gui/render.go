@@ -8,17 +8,30 @@ import "C"
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"time"
-	"unsafe"
 
 	"github.com/Shougo/dtty/internal/atlas"
 	"github.com/Shougo/dtty/internal/font"
+	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/paint"
 	"github.com/Shougo/dtty/internal/pty"
 	"github.com/Shougo/dtty/internal/screen"
 )
 
 const atlasSize = 2048
+
+// glCacheDir is where glr keeps the compiled shader program:
+// $XDG_CACHE_HOME/dtty (~/.cache/dtty). "" (no cache) if there is no
+// home.
+func glCacheDir() string {
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "dtty")
+}
 
 type rect struct{ x, y, w, h int }
 
@@ -120,18 +133,13 @@ func (a *App) refreshAfterResize() {
 // (in layered mode, its backgrounds). It reports whether the texture is
 // new and must be painted completely.
 func (a *App) ensureScreenTexture() bool {
-	if a.screenTex != nil && a.texW == a.pixW && a.texH == a.pixH {
+	if a.screenTex != nil && a.screenTex.W == max(1, a.pixW) && a.screenTex.H == max(1, a.pixH) {
 		return false
 	}
-	if a.screenTex != nil {
-		C.SDL_DestroyTexture(a.screenTex)
-	}
-	if a.textTex != nil {
-		C.SDL_DestroyTexture(a.textTex)
-		a.textTex = nil
-	}
-	a.screenTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_TARGET, C.int(max(1, a.pixW)), C.int(max(1, a.pixH)))
-	a.texW, a.texH = a.pixW, a.pixH
+	a.gl.Delete(a.screenTex)
+	a.gl.Delete(a.textTex)
+	a.textTex = nil
+	a.screenTex = a.gl.NewTarget(max(1, a.pixW), max(1, a.pixH))
 	return true
 }
 
@@ -141,9 +149,12 @@ func (a *App) ensureTextTexture() bool {
 	if a.textTex != nil {
 		return false
 	}
-	a.textTex = C.dtty_create_texture(a.ren, C.SDL_TEXTUREACCESS_TARGET, C.int(max(1, a.texW)), C.int(max(1, a.texH)))
+	a.textTex = a.gl.NewTarget(a.screenTex.W, a.screenTex.H)
 	return true
 }
+
+// transparent clears an area of a layer texture.
+var transparent = glr.Color{}
 
 // paintDirty repaints the changed rows into the screen texture.
 //
@@ -169,7 +180,7 @@ func (a *App) paintDirty() {
 		a.layered = layered
 		full = true
 		if !layered && a.textTex != nil {
-			C.SDL_DestroyTexture(a.textTex)
+			a.gl.Delete(a.textTex)
 			a.textTex = nil
 		}
 	}
@@ -186,9 +197,10 @@ func (a *App) paintDirty() {
 	}
 	rows := a.scr.TakeDirty()
 	gridW := a.scr.Width * a.fonts.CellW
-	C.SDL_SetRenderTarget(a.ren, a.screenTex)
+	texW, texH := a.screenTex.W, a.screenTex.H
+	a.gl.Target(a.screenTex, 0, 0)
 	if a.layered && full {
-		C.dtty_clear(a.ren, 0, 0, C.int(a.texW), C.int(a.texH))
+		a.gl.Clear(0, 0, texW, texH, transparent)
 	}
 	if full || len(rows) == a.scr.Height {
 		paint.Padding(a, a.scr, a.fonts, a.pixW, a.pixH)
@@ -198,24 +210,24 @@ func (a *App) paintDirty() {
 			paint.Row(a, a.scr, a.fonts, r)
 			continue
 		}
-		C.dtty_clear(a.ren, 0, C.int(r*a.fonts.CellH), C.int(gridW), C.int(a.fonts.CellH))
+		a.gl.Clear(0, r*a.fonts.CellH, gridW, a.fonts.CellH, transparent)
 		paint.RowBackground(a, a.scr, a.fonts, r, true)
 	}
 	a.flushGlyphs()
 	if a.layered {
-		C.SDL_SetRenderTarget(a.ren, a.textTex)
+		a.gl.Target(a.textTex, 0, 0)
 		if full {
-			C.dtty_clear(a.ren, 0, 0, C.int(a.texW), C.int(a.texH))
+			a.gl.Clear(0, 0, texW, texH, transparent)
 		}
 		for _, r := range rows {
 			if !full {
-				C.dtty_clear(a.ren, 0, C.int(r*a.fonts.CellH), C.int(gridW), C.int(a.fonts.CellH))
+				a.gl.Clear(0, r*a.fonts.CellH, gridW, a.fonts.CellH, transparent)
 			}
 			paint.RowText(a, a.scr, a.fonts, r)
 		}
 		a.flushGlyphs()
 	}
-	C.SDL_SetRenderTarget(a.ren, nil)
+	a.gl.Target(nil, a.pixW, a.pixH)
 }
 
 // present shows the screen texture with the images, the cursor and the
@@ -240,14 +252,15 @@ func (a *App) presentScreen() {
 		return
 	}
 	a.dropUnusedImages()
+	a.gl.Target(nil, a.pixW, a.pixH)
 	if a.layered {
 		a.FillRect(0, 0, a.pixW, a.pixH, a.scr.DefaultBG)
 		paint.Images(a, a.scr, a.fonts, screen.ImageBelowBackground)
-		C.dtty_blit_layer(a.ren, a.screenTex, C.int(a.pixW), C.int(a.pixH), false)
+		a.blit(a.screenTex, glr.Alpha)
 		paint.Images(a, a.scr, a.fonts, screen.ImageBelowText)
-		C.dtty_blit_layer(a.ren, a.textTex, C.int(a.pixW), C.int(a.pixH), true)
+		a.blit(a.textTex, glr.Premultiplied)
 	} else {
-		C.dtty_blit(a.ren, a.screenTex, C.int(a.pixW), C.int(a.pixH))
+		a.blit(a.screenTex, glr.Replace)
 	}
 	paint.Images(a, a.scr, a.fonts, screen.ImageAboveText)
 	if !a.blinkOff || a.preedit.Text != "" {
@@ -264,7 +277,7 @@ func (a *App) presentScreen() {
 	}
 	a.flushGlyphs()
 	a.setIMEArea(area, candidateX)
-	C.SDL_RenderPresent(a.ren)
+	C.SDL_GL_SwapWindow(a.win)
 	if !a.presented {
 		a.presented = true
 		a.mark("first frame presented")
@@ -275,13 +288,26 @@ func (a *App) presentScreen() {
 	}
 }
 
-// FillRect implements paint.Painter.
-func (a *App) FillRect(x, y, w, h int, c screen.Color) {
-	C.dtty_fill(a.ren, C.int(x), C.int(y), C.int(w), C.int(h), C.Uint32(c))
+// blit draws a whole screen texture onto the window with blending b.
+// The texture may be larger than the window while a resize is pending;
+// only the window's part is drawn, at its own size.
+func (a *App) blit(t *glr.Texture, b glr.Blend) {
+	if t == nil {
+		return
+	}
+	w, h := float32(min(a.pixW, t.W)), float32(min(a.pixH, t.H))
+	a.gl.SetBlend(b)
+	a.gl.Draw(t, 0, 0, w, h, 0, 0, w, h, glr.White)
+	a.gl.SetBlend(glr.Alpha)
 }
 
-// DrawGlyph implements paint.Painter. Glyph quads are batched and drawn
-// with one SDL_RenderGeometry call per flushGlyphs.
+// FillRect implements paint.Painter.
+func (a *App) FillRect(x, y, w, h int, c screen.Color) {
+	a.gl.Fill(x, y, w, h, glr.RGB(uint32(c)))
+}
+
+// DrawGlyph implements paint.Painter. Glyphs are queued in glr with the
+// fills around them and drawn in one call per flushGlyphs.
 func (a *App) DrawGlyph(g *font.Glyph, x, y int, c screen.Color) {
 	r, ok := a.glyphs[g]
 	if !ok {
@@ -299,35 +325,20 @@ func (a *App) DrawGlyph(g *font.Glyph, x, y int, c screen.Color) {
 		} else {
 			a.upload = atlas.AlphaToRGBA(g.Pix, g.W, g.H, g.Stride, a.upload)
 		}
-		C.dtty_update(a.atlasTex, C.int(px), C.int(py), C.int(g.W), C.int(g.H),
-			unsafe.Pointer(&a.upload[0]), C.int(g.W*4))
+		a.gl.Update(a.atlasTex, px, py, g.W, g.H, a.upload)
 		r = rect{px, py, g.W, g.H}
 		a.glyphs[g] = r
 	}
-	cr, cg, cb := c.RGB()
-	col := C.SDL_FColor{r: C.float(cr) / 255, g: C.float(cg) / 255, b: C.float(cb) / 255, a: 1}
+	col := glr.RGB(uint32(c))
 	if g.RGBA != nil {
 		// A color glyph (emoji) keeps its own colors.
-		col = C.SDL_FColor{r: 1, g: 1, b: 1, a: 1}
+		col = glr.White
 	}
-	x0, y0 := C.float(x), C.float(y)
-	x1, y1 := C.float(x+r.w), C.float(y+r.h)
-	u0, v0 := C.float(r.x)/atlasSize, C.float(r.y)/atlasSize
-	u1, v1 := C.float(r.x+r.w)/atlasSize, C.float(r.y+r.h)/atlasSize
-	base := C.int(len(a.verts))
-	a.verts = append(a.verts,
-		C.SDL_Vertex{position: C.SDL_FPoint{x: x0, y: y0}, color: col, tex_coord: C.SDL_FPoint{x: u0, y: v0}},
-		C.SDL_Vertex{position: C.SDL_FPoint{x: x1, y: y0}, color: col, tex_coord: C.SDL_FPoint{x: u1, y: v0}},
-		C.SDL_Vertex{position: C.SDL_FPoint{x: x1, y: y1}, color: col, tex_coord: C.SDL_FPoint{x: u1, y: v1}},
-		C.SDL_Vertex{position: C.SDL_FPoint{x: x0, y: y1}, color: col, tex_coord: C.SDL_FPoint{x: u0, y: v1}},
-	)
-	a.idx = append(a.idx, base, base+1, base+2, base, base+2, base+3)
+	a.gl.Draw(a.atlasTex, float32(r.x), float32(r.y), float32(r.w), float32(r.h),
+		float32(x), float32(y), float32(r.w), float32(r.h), col)
 }
 
+// flushGlyphs draws what is queued.
 func (a *App) flushGlyphs() {
-	if len(a.idx) == 0 {
-		return
-	}
-	C.SDL_RenderGeometry(a.ren, a.atlasTex, &a.verts[0], C.int(len(a.verts)), &a.idx[0], C.int(len(a.idx)))
-	a.verts, a.idx = a.verts[:0], a.idx[:0]
+	a.gl.Flush()
 }

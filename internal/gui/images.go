@@ -1,15 +1,10 @@
 package gui
 
-/*
-#include "sdl.h"
-*/
-import "C"
-
 import (
 	"image"
 	"time"
-	"unsafe"
 
+	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/paint"
 	"github.com/Shougo/dtty/internal/screen"
 )
@@ -19,17 +14,16 @@ import (
 func (a *App) DrawImage(b *screen.Bitmap, src paint.FRect, dst image.Rectangle) {
 	t, ok := a.imageTex[b]
 	if !ok {
-		// nil when the renderer refuses the texture (larger than its
+		// nil when the GL refuses the texture (larger than its
 		// maximum size): remembered so as not to try on every frame.
-		t = C.dtty_create_image(a.ren, C.int(b.W), C.int(b.H), unsafe.Pointer(&b.Pix[0]))
+		t = a.gl.NewTexture(b.W, b.H, true, b.Pix)
 		a.imageTex[b] = t
 	}
 	if t == nil {
 		return
 	}
-	C.dtty_draw_image(a.ren, t,
-		C.float(src.X), C.float(src.Y), C.float(src.W), C.float(src.H),
-		C.int(dst.Min.X), C.int(dst.Min.Y), C.int(dst.Dx()), C.int(dst.Dy()))
+	a.gl.Draw(t, float32(src.X), float32(src.Y), float32(src.W), float32(src.H),
+		float32(dst.Min.X), float32(dst.Min.Y), float32(dst.Dx()), float32(dst.Dy()), glr.White)
 }
 
 // dropUnusedImages frees the textures of images that left the screen,
@@ -45,22 +39,17 @@ func (a *App) dropUnusedImages() {
 	}
 	for b, t := range a.imageTex {
 		if !used[b] {
-			if t != nil {
-				C.SDL_DestroyTexture(t)
-			}
+			a.gl.Delete(t)
 			delete(a.imageTex, b)
 		}
 	}
 }
 
-// forgetImageTextures frees every image texture: after the renderer
-// lost its textures (they are uploaded again when next drawn), and
-// before the renderer is destroyed.
+// forgetImageTextures frees every image texture, before the GL context
+// is destroyed.
 func (a *App) forgetImageTextures() {
 	for b, t := range a.imageTex {
-		if t != nil {
-			C.SDL_DestroyTexture(t)
-		}
+		a.gl.Delete(t)
 		delete(a.imageTex, b)
 	}
 }

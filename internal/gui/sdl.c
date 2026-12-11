@@ -136,98 +136,48 @@ int dtty_wait(SDL_Event *e) { return SDL_WaitEvent(e) ? 1 : 0; }
 int dtty_poll(SDL_Event *e) { return SDL_PollEvent(e) ? 1 : 0; }
 int dtty_wait_timeout(SDL_Event *e, int ms) { return SDL_WaitEventTimeout(e, ms) ? 1 : 0; }
 
-// dtty_preload_gl loads the OpenGL library before the window exists when
-// the renderer will be OpenGL (SDL_RENDER_DRIVER unset or naming opengl
-// first). On Wayland this runs eglInitialize (SDL_EGL_LoadLibrary), the
-// Mesa driver start that took about 130 ms of SDL_CreateRenderer, so it
-// can overlap with loading the fonts. The caller unloads it at exit.
+// dtty_preload_gl loads the OpenGL library before the window exists. On
+// Wayland this runs eglInitialize (SDL_EGL_LoadLibrary), the Mesa driver
+// start, so it can overlap with loading the fonts. The caller unloads it
+// at exit.
 bool dtty_preload_gl(void) {
-	const char *r = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
-	if (r && *r && !(SDL_strncmp(r, "opengl", 6) == 0 && (r[6] == '\0' || r[6] == ',')))
-		return false;
 	return SDL_GL_LoadLibrary(NULL);
 }
 
-// dtty_create_window creates the hidden window. With gl it is created as
-// an OpenGL window, which the OpenGL renderer would otherwise reconfigure
-// it to be.
-SDL_Window *dtty_create_window(const char *title, int w, int h, bool gl) {
-	SDL_WindowFlags f = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
-	if (gl)
-		f |= SDL_WINDOW_OPENGL;
+// dtty_create_window creates the hidden OpenGL window. The attributes
+// are read when the window picks its framebuffer configuration (EGL) and
+// when the context is created: glr needs OpenGL 3.3 core, and dtty draws
+// in 2D, so the window needs no depth or stencil buffer.
+SDL_Window *dtty_create_window(const char *title, int w, int h) {
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+	SDL_WindowFlags f = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+		SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL;
 	return SDL_CreateWindow(title, w, h, f);
 }
 
-void dtty_fill(SDL_Renderer *r, int x, int y, int w, int h, Uint32 rgb) {
-	SDL_SetRenderDrawColor(r, (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, 0xff);
-	SDL_FRect rect = { (float)x, (float)y, (float)w, (float)h };
-	SDL_RenderFillRect(r, &rect);
-}
-
-SDL_Texture *dtty_create_texture(SDL_Renderer *r, int access, int w, int h) {
-	SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, access, w, h);
-	if (t) {
-		SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-		SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
-	}
-	return t;
-}
-
-bool dtty_update(SDL_Texture *t, int x, int y, int w, int h, const void *pix, int pitch) {
-	SDL_Rect rect = { x, y, w, h };
-	return SDL_UpdateTexture(t, &rect, pix, pitch);
-}
-
-bool dtty_blit(SDL_Renderer *r, SDL_Texture *t, int w, int h) {
-	SDL_FRect rect = { 0, 0, (float)w, (float)h };
-	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
-	bool ok = SDL_RenderTexture(r, t, &rect, &rect);
-	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-	return ok;
-}
-
-// dtty_clear makes a rectangle of the render target transparent.
-void dtty_clear(SDL_Renderer *r, int x, int y, int w, int h) {
-	SDL_BlendMode old;
-	SDL_GetRenderDrawBlendMode(r, &old);
-	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
-	SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
-	SDL_FRect rect = { (float)x, (float)y, (float)w, (float)h };
-	SDL_RenderFillRect(r, &rect);
-	SDL_SetRenderDrawBlendMode(r, old);
-}
-
-// dtty_blit_layer draws a layer texture over what is drawn: the cell
-// backgrounds (straight alpha, each texel opaque or transparent) or the
-// text (premultiplied: glyphs blended onto a transparent texture leave
-// their color multiplied by their coverage).
-bool dtty_blit_layer(SDL_Renderer *r, SDL_Texture *t, int w, int h, bool premultiplied) {
-	SDL_FRect rect = { 0, 0, (float)w, (float)h };
-	SDL_SetTextureBlendMode(t, premultiplied ? SDL_BLENDMODE_BLEND_PREMULTIPLIED : SDL_BLENDMODE_BLEND);
-	bool ok = SDL_RenderTexture(r, t, &rect, &rect);
-	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-	return ok;
-}
-
-// dtty_create_image makes a texture of an RGBA image, scaled smoothly.
-SDL_Texture *dtty_create_image(SDL_Renderer *r, int w, int h, const void *pix) {
-	SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
-	if (!t)
+// dtty_gl_context creates the window's OpenGL context and makes it
+// current. Buffers are swapped without waiting for vertical sync, as
+// SDL_Renderer did by default: dtty presents only when something changed.
+SDL_GLContext dtty_gl_context(SDL_Window *w) {
+	SDL_GLContext c = SDL_GL_CreateContext(w);
+	if (!c)
 		return NULL;
-	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-	SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-	if (!SDL_UpdateTexture(t, NULL, pix, w * 4)) {
-		SDL_DestroyTexture(t);
+	if (!SDL_GL_MakeCurrent(w, c)) {
+		SDL_GL_DestroyContext(c);
 		return NULL;
 	}
-	return t;
+	SDL_GL_SetSwapInterval(0);
+	return c;
 }
 
-bool dtty_draw_image(SDL_Renderer *r, SDL_Texture *t,
-		float sx, float sy, float sw, float sh, int dx, int dy, int dw, int dh) {
-	SDL_FRect src = { sx, sy, sw, sh };
-	SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
-	return SDL_RenderTexture(r, t, &src, &dst);
+// dtty_gl_getproc returns SDL_GL_GetProcAddress, for glr.
+void *dtty_gl_getproc(void) {
+	return (void *)SDL_GL_GetProcAddress;
 }
 
 // dtty_guess_scale guesses, before the window exists, the display scale

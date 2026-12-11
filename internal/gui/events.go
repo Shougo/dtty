@@ -30,19 +30,6 @@ func (a *App) handle(e event) bool {
 			a.terminalChanged()
 		}
 		return true
-	case C.SDL_EVENT_RENDER_TARGETS_RESET, C.SDL_EVENT_RENDER_DEVICE_RESET:
-		if a.screenTex != nil {
-			C.SDL_DestroyTexture(a.screenTex)
-			a.screenTex = nil
-		}
-		if a.textTex != nil {
-			C.SDL_DestroyTexture(a.textTex)
-			a.textTex = nil
-		}
-		a.forgetImageTextures()
-		a.resetAtlas()
-		a.paintDirty()
-		return true
 	case C.SDL_EVENT_WINDOW_EXPOSED:
 		return true
 	case C.SDL_EVENT_WINDOW_FOCUS_GAINED, C.SDL_EVENT_WINDOW_FOCUS_LOST:
