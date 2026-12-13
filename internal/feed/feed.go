@@ -3,12 +3,14 @@
 //
 // A pty gives at most a few KiB per read, and while the reader parses
 // nobody reads: the pty fills, the program blocks, and the kernel stops
-// refilling it. Here the reader only reads; what it read during a flood
-// goes to a parser goroutine through a short queue, and the reader goes
-// back to the pty at once. Output that drained the pty while the queue
-// was empty (an echo, a prompt) is parsed by the reader itself, so the
+// refilling it. Here the reader only reads; what it read goes to a
+// parser goroutine through a short queue, and the reader goes back to
+// the pty at once. A small read that drained the pty while the queue was
+// empty (an echo, a prompt) is parsed by the reader itself, so the
 // answer to a key costs no hand-over. odango does the same (its parser
-// thread, docs/DESIGN.md §8.25).
+// thread, docs/DESIGN.md §8.25), but there "drained" alone decides: a
+// flood comes a few KiB at a time, each read empties the pty (the kernel
+// refills it only after), so dtty also asks that the read be small.
 package feed
 
 import "sync/atomic"
@@ -16,6 +18,10 @@ import "sync/atomic"
 const (
 	// ChunkSize is the most one read takes.
 	ChunkSize = 64 * 1024
+	// InlineMax is the largest read the reader parses itself. An echo
+	// or a prompt is well under it; a flood reads about 4 KiB at a time
+	// (-stats of the bench: 3.4 KB on average).
+	InlineMax = 1024
 	// queueLen is how many chunks may wait to be parsed. When all are
 	// taken, the reader waits, and so does the program once the pty is
 	// full, instead of filling memory.
@@ -78,7 +84,7 @@ func Run(src Source, dst Sink, c *Counts) error {
 		switch {
 		case n == 0:
 			free <- buf
-		case drained && queued.Load() == 0:
+		case drained && n <= InlineMax && queued.Load() == 0:
 			c.Inline.Add(1)
 			write(buf[:n])
 			free <- buf

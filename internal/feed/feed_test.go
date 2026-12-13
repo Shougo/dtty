@@ -32,7 +32,11 @@ func TestOrderAndAll(t *testing.T) {
 	var want bytes.Buffer
 	s := &script{}
 	for i := range 2000 {
-		p := make([]byte, 1+r.IntN(ChunkSize))
+		size := 1 + r.IntN(InlineMax)
+		if r.IntN(2) == 0 {
+			size = 1 + r.IntN(ChunkSize)
+		}
+		p := make([]byte, size)
 		for j := range p {
 			p[j] = byte(i + j)
 		}
@@ -100,6 +104,23 @@ func TestDrainedIsInline(t *testing.T) {
 	}, &c)
 	if err != io.EOF || c.Inline.Load() != 1 || c.Queued.Load() != 0 {
 		t.Fatalf("got %d+%d, %v", c.Inline.Load(), c.Queued.Load(), err)
+	}
+}
+
+// A large read goes to the parser even when it drained the pty: during a
+// flood every read does.
+func TestLargeIsQueued(t *testing.T) {
+	reads := 0
+	var c Counts
+	err := Run(func(p []byte) (int, bool, error) {
+		reads++
+		if reads > 3 {
+			return 0, true, io.EOF
+		}
+		return InlineMax + 1, true, nil
+	}, func(p []byte) bool { return false }, &c)
+	if err != io.EOF || c.Inline.Load() != 0 || c.Queued.Load() != 3 {
+		t.Fatalf("got %d+%d, %v; want 0 inline, 3 queued", c.Inline.Load(), c.Queued.Load(), err)
 	}
 }
 
