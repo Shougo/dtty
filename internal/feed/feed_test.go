@@ -71,6 +71,9 @@ func TestOrderAndAll(t *testing.T) {
 	if c.Inline.Load()+c.Queued.Load() != int64(len(s.pieces)) {
 		t.Errorf("counts %d+%d, want %d chunks", c.Inline.Load(), c.Queued.Load(), len(s.pieces))
 	}
+	if c.Merged.Load() == 0 {
+		t.Error("no reads were merged although the parser fell behind")
+	}
 	if c.Inline.Load() == 0 || c.Queued.Load() == 0 {
 		t.Errorf("counts %d+%d: both paths should have been taken", c.Inline.Load(), c.Queued.Load())
 	}

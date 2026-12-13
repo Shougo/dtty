@@ -41,6 +41,9 @@ type Sink func(p []byte) (closed bool)
 // once, or handed to the parser goroutine.
 type Counts struct {
 	Inline, Queued atomic.Int64
+	// Merged counts the queued reads written together with an earlier
+	// one instead of on their own.
+	Merged atomic.Int64
 }
 
 // Run reads from src and writes to dst until src fails or dst is
@@ -69,10 +72,29 @@ func Run(src Source, dst Sink, c *Counts) error {
 	parsed := make(chan struct{})
 	go func() {
 		defer close(parsed)
+		// When the parser falls behind, the reads waiting for it are
+		// parsed in one write: each write has a fixed cost (cgo, the
+		// parser's entry), and the reads of a flood are small (2 KB on
+		// average in the bench).
+		merged := make([]byte, 0, 2*ChunkSize)
 		for p := range queue {
-			write(p)
-			queued.Add(-1)
+			more := len(queue)
+			if more == 0 {
+				write(p)
+				queued.Add(-1)
+				free <- p[:cap(p)]
+				continue
+			}
+			merged = append(merged[:0], p...)
 			free <- p[:cap(p)]
+			for range more {
+				q := <-queue
+				merged = append(merged, q...)
+				free <- q[:cap(q)]
+			}
+			c.Merged.Add(int64(more))
+			write(merged)
+			queued.Add(-int32(1 + more))
 		}
 	}()
 	var err error

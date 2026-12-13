@@ -75,6 +75,7 @@ func (s *stats) report(w io.Writer) {
 	}
 	line("feed_inline", fmt.Sprint(s.feed.Inline.Load()))
 	line("feed_queued", fmt.Sprint(s.feed.Queued.Load()))
+	line("feed_merged", fmt.Sprint(s.feed.Merged.Load()))
 	line("cgo_calls", fmt.Sprint(runtime.NumCgoCall()-s.cgoStart))
 	line("gc_count", fmt.Sprint(m.NumGC))
 	line("gc_pause_ms", ms(time.Duration(m.PauseTotalNs)))
