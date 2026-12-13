@@ -1,0 +1,94 @@
+// Package feed moves a program's output from the pty to the terminal on
+// two goroutines, so that reading the pty and parsing overlap.
+//
+// A pty gives at most a few KiB per read, and while the reader parses
+// nobody reads: the pty fills, the program blocks, and the kernel stops
+// refilling it. Here the reader only reads; what it read during a flood
+// goes to a parser goroutine through a short queue, and the reader goes
+// back to the pty at once. Output that drained the pty while the queue
+// was empty (an echo, a prompt) is parsed by the reader itself, so the
+// answer to a key costs no hand-over. odango does the same (its parser
+// thread, docs/DESIGN.md §8.25).
+package feed
+
+import "sync/atomic"
+
+const (
+	// ChunkSize is the most one read takes.
+	ChunkSize = 64 * 1024
+	// queueLen is how many chunks may wait to be parsed. When all are
+	// taken, the reader waits, and so does the program once the pty is
+	// full, instead of filling memory.
+	queueLen = 8
+)
+
+// Source reads the program's output into p. drained tells that nothing
+// more was waiting when it returned. err ends the feed (after n bytes
+// are written): io.EOF, or EIO once the program has closed the pty.
+type Source func(p []byte) (n int, drained bool, err error)
+
+// Sink feeds p to the terminal. It returns true once the terminal is
+// closed; nothing is written after that.
+type Sink func(p []byte) (closed bool)
+
+// Counts says how the reads went, as they go: parsed by the reader at
+// once, or handed to the parser goroutine.
+type Counts struct {
+	Inline, Queued atomic.Int64
+}
+
+// Run reads from src and writes to dst until src fails or dst is
+// closed. It returns src's error (nil when dst closed first) after
+// everything read has been written, in order. c, if not nil, is kept
+// up to date.
+func Run(src Source, dst Sink, c *Counts) error {
+	if c == nil {
+		c = new(Counts)
+	}
+	free := make(chan []byte, queueLen)
+	for range queueLen {
+		free <- make([]byte, ChunkSize)
+	}
+	queue := make(chan []byte, queueLen)
+	// queued counts the chunks sent to the parser and not yet written.
+	// Only the reader adds, so when it reads 0 the parser is idle and
+	// the reader may write without passing earlier output.
+	var queued atomic.Int32
+	var closed atomic.Bool
+	write := func(p []byte) {
+		if !closed.Load() && dst(p) {
+			closed.Store(true)
+		}
+	}
+	parsed := make(chan struct{})
+	go func() {
+		defer close(parsed)
+		for p := range queue {
+			write(p)
+			queued.Add(-1)
+			free <- p[:cap(p)]
+		}
+	}()
+	var err error
+	for err == nil && !closed.Load() {
+		buf := <-free
+		var n int
+		var drained bool
+		n, drained, err = src(buf)
+		switch {
+		case n == 0:
+			free <- buf
+		case drained && queued.Load() == 0:
+			c.Inline.Add(1)
+			write(buf[:n])
+			free <- buf
+		default:
+			c.Queued.Add(1)
+			queued.Add(1)
+			queue <- buf[:n]
+		}
+	}
+	close(queue)
+	<-parsed
+	return err
+}

@@ -27,6 +27,7 @@ import (
 	"unsafe"
 
 	"github.com/Shougo/dtty/internal/atlas"
+	"github.com/Shougo/dtty/internal/feed"
 	"github.com/Shougo/dtty/internal/font"
 	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/paint"
@@ -95,7 +96,8 @@ type App struct {
 	exited chan struct{}
 
 	// termMu guards term (and the stats of its writes). The pty reader
-	// takes it to feed each read to the terminal; the main thread holds
+	// (or its parser goroutine, see readOutput) takes it to feed output
+	// to the terminal; the main thread holds
 	// it all the time except while it waits for events (waitEvent), so
 	// the program's output is parsed while the main thread sleeps, on
 	// another core, as Ghostty does with its IO thread.
@@ -354,12 +356,8 @@ func (a *App) startProgram() error {
 	return nil
 }
 
-// readBufSize is the most the reader takes in one go; ptyChunk is
-// about the most a pty returns per read.
-const (
-	readBufSize = 256 * 1024
-	ptyChunk    = 4096
-)
+// ptyChunk is about the most a pty returns per read.
+const ptyChunk = 4096
 
 // ptyAvailable returns how many bytes can be read from fd without
 // waiting (FIONREAD), or 0 when it cannot tell.
@@ -373,48 +371,56 @@ func ptyAvailable(fd uintptr) int {
 }
 
 // readOutput feeds the program's output to the terminal as it comes,
-// and wakes the main thread to show it. While the main thread holds
-// termMu (handling events, painting) the reader waits, and so does the
-// program once the pty is full, instead of filling memory.
+// and wakes the main thread to show it. Reading and parsing run on two
+// goroutines during a flood (see feed), so the pty keeps being read
+// while the terminal parses, and while the main thread holds termMu
+// (handling events, painting). When the parser falls behind, the reader
+// waits, and so does the program once the pty is full, instead of
+// filling memory.
 func (a *App) readOutput() {
-	buf := make([]byte, readBufSize)
 	fd := a.master.Fd()
-	for {
+	read := func(buf []byte) (int, bool, error) {
 		n, err := a.master.Read(buf)
-		// Take what else is already waiting in the pty before parsing:
-		// one lock and one wake for many small reads. The bench read
-		// 1.1 KB at a time on average, 740000 times.
+		// Take what else is already waiting in the pty: one lock and one
+		// wake for many small reads. The bench read 1.1 KB at a time on
+		// average, 740000 times.
 		for err == nil && n < len(buf)-ptyChunk && ptyAvailable(fd) > 0 {
 			var m int
 			m, err = a.master.Read(buf[n:])
 			n += m
 		}
-		if n > 0 {
-			a.termMu.Lock()
-			if a.closed {
-				a.termMu.Unlock()
-				return
-			}
-			if a.stats != nil {
-				t := time.Now()
-				a.term.Write(buf[:n])
-				a.stats.write.since(t)
-				a.stats.output(n)
-			} else {
-				a.term.Write(buf[:n])
-			}
+		// The loop stops on a full buffer or on an empty pty.
+		return n, n < len(buf)-ptyChunk, err
+	}
+	write := func(p []byte) bool {
+		a.termMu.Lock()
+		if a.closed {
 			a.termMu.Unlock()
-			if !a.outputPending.Swap(true) {
-				wake()
-			}
+			return true
 		}
-		if err != nil {
-			// EIO once the program and everything it started have closed
-			// the pty.
-			close(a.exited)
+		if a.stats != nil {
+			t := time.Now()
+			a.term.Write(p)
+			a.stats.write.since(t)
+			a.stats.output(len(p))
+		} else {
+			a.term.Write(p)
+		}
+		a.termMu.Unlock()
+		if !a.outputPending.Swap(true) {
 			wake()
-			return
 		}
+		return false
+	}
+	var counts *feed.Counts
+	if a.stats != nil {
+		counts = &a.stats.feed
+	}
+	if err := feed.Run(read, write, counts); err != nil {
+		// EIO once the program and everything it started have closed
+		// the pty.
+		close(a.exited)
+		wake()
 	}
 }
 

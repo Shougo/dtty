@@ -5,6 +5,8 @@ import (
 	"io"
 	"runtime"
 	"time"
+
+	"github.com/Shougo/dtty/internal/feed"
 )
 
 // stats counts where the main thread spends its time, for -stats. It is
@@ -18,6 +20,10 @@ type stats struct {
 	firstOut, lastOut   time.Time
 	write, sync         phase
 	paint, presentPhase phase
+
+	// feed counts the reads parsed at once and those handed to the
+	// parser goroutine (kept by the reader).
+	feed feed.Counts
 }
 
 // phase is one kind of work: how often it ran and how long it took.
@@ -67,6 +73,8 @@ func (s *stats) report(w io.Writer) {
 		line(p.name+"_calls", fmt.Sprint(p.p.n))
 		line(p.name+"_ms", ms(p.p.dur))
 	}
+	line("feed_inline", fmt.Sprint(s.feed.Inline.Load()))
+	line("feed_queued", fmt.Sprint(s.feed.Queued.Load()))
 	line("cgo_calls", fmt.Sprint(runtime.NumCgoCall()-s.cgoStart))
 	line("gc_count", fmt.Sprint(m.NumGC))
 	line("gc_pause_ms", ms(time.Duration(m.PauseTotalNs)))
