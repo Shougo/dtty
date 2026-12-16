@@ -76,3 +76,75 @@ func TestWriteAnyBytes(t *testing.T) {
 		}
 	})
 }
+
+// op is one step of TestWriteAndResize: a write of Data, or, when Data
+// is nil, a resize to Cols x Rows.
+type op struct {
+	Data       []byte
+	Cols, Rows int
+}
+
+func opGen() pbt.Gen[op] {
+	write := pbt.Map(pieceGen(), func(b []byte) op { return op{Data: b} })
+	resize := pbt.Custom("resize", func(t *pbt.T) op {
+		return op{Cols: pbt.IntRange(1, 40).Draw(t, ""), Rows: pbt.IntRange(1, 10).Draw(t, "")}
+	})
+	return pbt.Frequency(pbt.W(8, write), pbt.W(1, resize))
+}
+
+// TestWriteAndResize is TestWriteAnyBytes with resizes between the
+// writes, as when the window changes size while a program prints:
+// after every step nothing has panicked and the cursor is inside the
+// current size.
+func TestWriteAndResize(t *testing.T) {
+	pbt.Check(t, func(pt *pbt.T) {
+		cols := pbt.IntRange(1, 40).Draw(pt, "cols")
+		rows := pbt.IntRange(1, 10).Draw(pt, "rows")
+		ops := pbt.SliceOf(opGen()).Draw(pt, "ops")
+
+		var out bytes.Buffer
+		vt, err := New(Options{Cols: cols, Rows: rows, Out: &out, TermName: "xterm-ghostty"})
+		if err != nil {
+			pt.Fatal(err)
+		}
+		defer vt.Close()
+		s := screen.New(1, 1)
+		for i, o := range ops {
+			if o.Data != nil {
+				vt.Write(o.Data)
+			} else {
+				if err := vt.Resize(o.Cols, o.Rows, 10, 20); err != nil {
+					pt.Fatalf("step %d: resize to %dx%d: %v", i, o.Cols, o.Rows, err)
+				}
+				cols, rows = o.Cols, o.Rows
+			}
+			x, err := vt.t.CursorX()
+			if err != nil {
+				pt.Fatal(err)
+			}
+			y, err := vt.t.CursorY()
+			if err != nil {
+				pt.Fatal(err)
+			}
+			if int(x) >= cols || int(y) >= rows {
+				pt.Fatalf("after step %d: cursor (x %d, y %d) outside %dx%d", i, x, y, cols, rows)
+			}
+			// Sync after a resize too: the renderer reads the new size
+			// on the next frame.
+			if o.Data == nil {
+				if _, err := vt.Sync(s); err != nil {
+					pt.Fatalf("step %d: sync: %v", i, err)
+				}
+				if s.Width != cols || s.Height != rows {
+					pt.Fatalf("after step %d: screen %dx%d, want %dx%d", i, s.Width, s.Height, cols, rows)
+				}
+			}
+		}
+		if _, err := vt.Sync(s); err != nil {
+			pt.Fatal(err)
+		}
+		if c := s.Cursor; c.Col < 0 || c.Col >= cols || c.Row < 0 || c.Row >= rows {
+			pt.Fatalf("synced cursor %+v outside %dx%d", c, cols, rows)
+		}
+	})
+}
