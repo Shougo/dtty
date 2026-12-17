@@ -19,11 +19,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/Shougo/dtty/internal/config"
+	"github.com/Shougo/dtty/internal/cli"
 	"github.com/Shougo/dtty/internal/gui"
-	"github.com/Shougo/dtty/internal/screen"
-	"github.com/Shougo/dtty/internal/ui"
-	"github.com/Shougo/dtty/internal/vt"
 )
 
 func main() {
@@ -46,7 +43,7 @@ func main() {
 	}
 	flag.Parse()
 	if *showVersion {
-		fmt.Println(versionLine())
+		fmt.Println(cli.VersionLine("dtty"))
 		return
 	}
 
@@ -61,7 +58,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	cfg, err := loadConfig(*configPath)
+	cfg, err := cli.LoadConfig(*configPath)
 	if err != nil {
 		// A broken file should not leave the user without a terminal:
 		// say what is wrong and start with the defaults.
@@ -72,30 +69,11 @@ func main() {
 		command = cfg.Command
 	}
 	if len(command) == 0 {
-		command = []string{loginShell()}
+		command = []string{cli.LoginShell()}
 	}
 
-	opt := gui.Options{Options: ui.Options{
-		Cols: cols, Rows: rows,
-		Font:        config.GUIFont(cfg.Font.Family, cfg.Font.Size),
-		FontWide:    config.GUIFont(cfg.Font.WideFamily, cfg.Font.Size),
-		Linespace:   cfg.Font.Linespace,
-		Colors:      colors(cfg.Colors),
-		CursorText:  optColor(cfg.Colors.CursorText),
-		CursorStyle: cursorStyle(cfg.Cursor.Style),
-		CursorBlink: cfg.Cursor.Blink,
-		Selection: vt.SelectionColors{
-			Foreground: optColor(cfg.Colors.SelectionForeground),
-			Background: optColor(cfg.Colors.SelectionBackground),
-		},
-		CopyOnSelect:           copyOnSelect(cfg.CopyOnSelect),
-		HidePointerWhileTyping: cfg.MouseHideWhileTyping,
-		Link:                   linkOptions(cfg.Link),
-		Command:                command,
-		TermName:               cfg.Term,
-		Scrollback:             cfg.Scrollback,
-		Start:                  start,
-	}}
+	opt := gui.Options{Options: cli.UIOptions(cfg, start)}
+	opt.Cols, opt.Rows, opt.Command = cols, rows, command
 	if *fontSpec != "" {
 		opt.Font, opt.FontWide = *fontSpec, ""
 	}
@@ -125,98 +103,4 @@ func main() {
 		fmt.Fprintln(os.Stderr, "dtty:", err)
 		os.Exit(1)
 	}
-}
-
-// loadConfig reads the configuration file: path if given (it must
-// exist), else the default path (which may be missing).
-func loadConfig(path string) (config.Config, error) {
-	if path != "" {
-		if _, err := os.Stat(path); err != nil {
-			return config.Default(), err
-		}
-		return config.Load(path)
-	}
-	path, err := config.Path()
-	if err != nil {
-		return config.Default(), err
-	}
-	return config.Load(path)
-}
-
-// optColor converts a color that may be unset.
-func optColor(o config.OptColor) *screen.Color {
-	if !o.Set {
-		return nil
-	}
-	v := screen.Color(o.Color)
-	return &v
-}
-
-// cursorStyle converts cursor.style; nil keeps the default.
-func cursorStyle(s config.CursorStyle) *screen.CursorShape {
-	var shape screen.CursorShape
-	switch s {
-	case config.CursorBlock:
-		shape = screen.CursorBlock
-	case config.CursorBar:
-		shape = screen.CursorBar
-	case config.CursorUnderline:
-		shape = screen.CursorUnderline
-	case config.CursorBlockHollow:
-		shape = screen.CursorBlockHollow
-	default:
-		return nil
-	}
-	return &shape
-}
-
-// copyOnSelect converts copy_on_select.
-func copyOnSelect(c config.CopyOnSelect) ui.CopyOnSelect {
-	switch c {
-	case config.CopyNone:
-		return ui.CopyNone
-	case config.CopyClipboard:
-		return ui.CopyClipboard
-	}
-	return ui.CopyPrimary
-}
-
-// linkOptions converts the [link] table.
-func linkOptions(l config.Link) ui.LinkOptions {
-	var m vt.Mods
-	for _, p := range []struct {
-		c config.Mods
-		v vt.Mods
-	}{
-		{config.ModCtrl, vt.ModCtrl},
-		{config.ModShift, vt.ModShift},
-		{config.ModAlt, vt.ModAlt},
-		{config.ModSuper, vt.ModSuper},
-	} {
-		if l.Modifiers&p.c != 0 {
-			m |= p.v
-		}
-	}
-	return ui.LinkOptions{URL: l.URL, OSC8: l.OSC8, Mods: m, Command: l.Command}
-}
-
-// colors converts the [colors] table for package vt.
-func colors(c config.Colors) vt.Colors {
-	out := vt.Colors{
-		Foreground: optColor(c.Foreground),
-		Background: optColor(c.Background),
-		Cursor:     optColor(c.Cursor),
-	}
-	for _, p := range c.Palette {
-		out.Palette = append(out.Palette, screen.Color(p))
-	}
-	return out
-}
-
-// loginShell returns the user's shell: $SHELL, or /bin/sh.
-func loginShell() string {
-	if s := os.Getenv("SHELL"); s != "" {
-		return s
-	}
-	return "/bin/sh"
 }
