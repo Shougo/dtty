@@ -1,0 +1,56 @@
+go.ymotongpoo.com/pbt v1
+size 42
+# messages (IntRange(1, 8)) = 3
+# type (IntRange(1, 25)) = 1
+# protocol (IntRange(-2147483648, 2147483647)) = 0
+# version (String()) = ""
+# type (IntRange(1, 25)) = 1
+# protocol (IntRange(-2147483648, 2147483647)) = 0
+# version (String()) = ""
+# type (IntRange(1, 25)) = 19
+# full (Bool()) = false
+# width (IntRange(1, 500)) = 1
+# height (IntRange(1, 200)) = 1
+# cursor row (IntRange(-2147483648, 2147483647)) = 0
+# cursor col (IntRange(-2147483648, 2147483647)) = 0
+# cursor visible (Bool()) = false
+# cursor shape (IntRange(0, 3)) = 0
+# cursor blink (Bool()) = false
+# cursor color (Map(IntRange(0, 16777215))) = 0x0
+# cursor has color (Bool()) = false
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# bg (Map(IntRange(0, 16777215))) = 0x0
+# cursor text (Map(IntRange(0, 16777215))) = 0x0
+# has cursor text (Bool()) = false
+# password (Bool()) = false
+# mouse tracking (Bool()) = false
+# wheel arrows (Bool()) = false
+# has selection (Bool()) = false
+# autoscroll (IntRange(-1, 1)) = 0
+# has title (Bool()) = true
+# bell (Bool()) = false
+# attention (Bool()) = false
+# has images (Bool()) = false
+# title (String()) = ""
+# lines (IntRange(0, 5)) = 1
+# row (IntRange(-2147483648, 2147483647)) = 0
+# cells (IntRange(0, 40)) = 1
+# c0 (Map(IntRange(0, 16777215))) = 0x0
+# c1 (Map(IntRange(0, 16777215))) = 0x0
+# text (SampledFrom(9 values)) = ""
+# width (IntRange(0, 2)) = 0
+# fg (SampledFrom(3 values)) = 0x0
+# bg (SampledFrom(3 values)) = 0x0
+# sp (SampledFrom(3 values)) = 0x0
+# bold (Bool()) = false
+# italic (Bool()) = true
+# faint (Bool()) = false
+# invisible (Bool()) = false
+# strike (Bool()) = false
+# overline (Bool()) = false
+# underline (IntRange(0, 5)) = 0
+choices
+2 0 0 0 0 0 0 18 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0
+1 0 1 0 0 0 0 0 0 0 0 1 0 0 0 0
+0

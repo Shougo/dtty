@@ -551,7 +551,7 @@ Stage 2 (designed in 4.5 to 4.12; in this order, each step usable on
 its own):
 
 - [x] Step 1: `Session` interface in `ui` (named `ui.Terminal`) and the `local` implementation; throughput unchanged (20 MB `cat` under Xvfb, 20 runs each, median 47.7 MiB/s for both); input latency not measured (no change on that path but an interface call)
-- [ ] Step 2: wire codec (messages of 4.5, 4.8) with round-trip property tests
+- [x] Step 2: wire codec (messages of 4.5, 4.8) with round-trip property tests (`internal/wire`: 25 message types; a cell repeats no colors equal to the cell before; 213x60 encode + decode 0.62 ms and 68 KB, one row 10 µs; truncated and corrupted input is refused without a panic)
 - [ ] Step 3: daemon (`-daemon NAME`): terminal, coalescing, per-client dirty rows, one frame in flight, snapshot, images by id
 - [ ] Step 4: `remote` implementation; `-session NAME` in `dtty` and `dtty-kms`; start on demand, lock, stale sockets, `-sessions`
 - [ ] Step 5: active client and resize; letterbox and crop in other clients
