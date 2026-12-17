@@ -90,6 +90,7 @@ blink = false
 		},
 		Cursor: Cursor{Style: CursorBar, Blink: false},
 		Link:   Default().Link,
+		KMS:    Default().KMS,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse = %+v\nwant    %+v", got, want)
@@ -213,7 +214,7 @@ command = ["firefox", "--new-tab"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Link{Modifiers: ModCtrl | ModShift, Command: []string{"firefox", "--new-tab"}}
+	want := Link{Modifiers: ModCtrl | ModShift, Command: []string{"firefox", "--new-tab"}, CommandSet: true}
 	if !reflect.DeepEqual(cfg.Link, want) {
 		t.Errorf("link = %+v, want %+v", cfg.Link, want)
 	}
@@ -239,6 +240,39 @@ func TestParseMods(t *testing.T) {
 	} {
 		if got, err := ParseMods(in); err != nil || got != want {
 			t.Errorf("ParseMods(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+}
+
+func TestParseKMS(t *testing.T) {
+	d := Default().KMS
+	if d != (KMS{RepeatDelay: 600, RepeatRate: 25}) {
+		t.Errorf("default kms = %+v", d)
+	}
+	cfg, err := Parse([]byte(`
+[kms]
+output = "HDMI-A-1"
+dpi = 140.5
+xkb_layout = "jp"
+xkb_options = "ctrl:nocaps"
+repeat_delay = 250
+repeat_rate = 40
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := KMS{Output: "HDMI-A-1", DPI: 140.5, XKBLayout: "jp", XKBOptions: "ctrl:nocaps", RepeatDelay: 250, RepeatRate: 40}
+	if cfg.KMS != want {
+		t.Errorf("kms = %+v, want %+v", cfg.KMS, want)
+	}
+	for src, msg := range map[string]string{
+		"[kms]\ndpi = -1":          "kms.dpi",
+		"[kms]\nrepeat_rate = -1":  "kms.repeat_rate",
+		"[kms]\nrepeat_delay = -5": "kms.repeat_delay",
+		"[kms]\nseat = \"seat1\"":  "seat",
+	} {
+		if _, err := Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("Parse(%q) = %v, want an error about %s", src, err, msg)
 		}
 	}
 }

@@ -163,6 +163,27 @@ type Link struct {
 	Modifiers Mods
 	// Command opens a link; the link is its last argument.
 	Command []string
+	// CommandSet is true when the file sets Command. dtty-kms opens
+	// links only then: xdg-open, the default, needs a desktop.
+	CommandSet bool
+}
+
+// KMS is the [kms] table: settings of dtty-kms, the VT front end, that
+// the window does not need.
+type KMS struct {
+	// Output is the connector to use, as HDMI-A-1; "" for the first
+	// connected one.
+	Output string
+	// DPI overrides the display's pixel density, computed from its
+	// physical size; 0 to compute it.
+	DPI float64
+	// XKB names the keyboard layout (as setxkbmap does); empty names
+	// take xkbcommon's defaults (XKB_DEFAULT_LAYOUT and so on).
+	XKBRules, XKBModel, XKBLayout, XKBVariant, XKBOptions string
+	// RepeatDelay is the time in milliseconds before a held key repeats;
+	// RepeatRate the repeats per second (0: keys do not repeat).
+	RepeatDelay int
+	RepeatRate  int
 }
 
 // CopyOnSelect is where a selection made with the mouse is copied.
@@ -197,6 +218,7 @@ type Config struct {
 	Colors               Colors
 	Cursor               Cursor
 	Link                 Link
+	KMS                  KMS
 }
 
 // Default sizes and names, used when the file does not set them.
@@ -225,6 +247,8 @@ func Default() Config {
 			OSC8:    true,
 			Command: []string{"xdg-open"},
 		},
+		// xkb's defaults, as X and most Wayland compositors use.
+		KMS: KMS{RepeatDelay: 600, RepeatRate: 25},
 	}
 }
 
@@ -291,6 +315,17 @@ type file struct {
 		Modifiers *string `toml:"modifiers"`
 		Command   any     `toml:"command"`
 	} `toml:"link"`
+	KMS struct {
+		Output      *string  `toml:"output"`
+		DPI         *float64 `toml:"dpi"`
+		XKBRules    *string  `toml:"xkb_rules"`
+		XKBModel    *string  `toml:"xkb_model"`
+		XKBLayout   *string  `toml:"xkb_layout"`
+		XKBVariant  *string  `toml:"xkb_variant"`
+		XKBOptions  *string  `toml:"xkb_options"`
+		RepeatDelay *int     `toml:"repeat_delay"`
+		RepeatRate  *int     `toml:"repeat_rate"`
+	} `toml:"kms"`
 }
 
 // Parse parses the contents of a configuration file. Settings it does
@@ -438,9 +473,47 @@ func Parse(data []byte) (Config, error) {
 		if err != nil {
 			return cfg, fmt.Errorf("link.%w", err)
 		}
-		cfg.Link.Command = cmd
+		cfg.Link.Command, cfg.Link.CommandSet = cmd, true
 	}
-	return cfg, nil
+	return cfg, parseKMS(&cfg.KMS, &f)
+}
+
+// parseKMS reads the [kms] table.
+func parseKMS(k *KMS, f *file) error {
+	for _, s := range []struct {
+		in  *string
+		out *string
+	}{
+		{f.KMS.Output, &k.Output},
+		{f.KMS.XKBRules, &k.XKBRules},
+		{f.KMS.XKBModel, &k.XKBModel},
+		{f.KMS.XKBLayout, &k.XKBLayout},
+		{f.KMS.XKBVariant, &k.XKBVariant},
+		{f.KMS.XKBOptions, &k.XKBOptions},
+	} {
+		if s.in != nil {
+			*s.out = *s.in
+		}
+	}
+	if f.KMS.DPI != nil {
+		if *f.KMS.DPI < 0 {
+			return errors.New("kms.dpi: must not be negative")
+		}
+		k.DPI = *f.KMS.DPI
+	}
+	if f.KMS.RepeatDelay != nil {
+		if *f.KMS.RepeatDelay < 0 {
+			return errors.New("kms.repeat_delay: must not be negative")
+		}
+		k.RepeatDelay = *f.KMS.RepeatDelay
+	}
+	if f.KMS.RepeatRate != nil {
+		if *f.KMS.RepeatRate < 0 {
+			return errors.New("kms.repeat_rate: must not be negative")
+		}
+		k.RepeatRate = *f.KMS.RepeatRate
+	}
+	return nil
 }
 
 // ParseMods parses modifier names joined by "+": "ctrl", "shift", "alt",
