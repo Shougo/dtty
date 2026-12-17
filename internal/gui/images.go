@@ -2,7 +2,6 @@ package gui
 
 import (
 	"image"
-	"time"
 
 	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/paint"
@@ -29,12 +28,12 @@ func (a *App) DrawImage(b *screen.Bitmap, src paint.FRect, dst image.Rectangle) 
 // dropUnusedImages frees the textures of images that left the screen,
 // once each time the image list changes.
 func (a *App) dropUnusedImages() {
-	if a.imageGen == a.scr.ImageGen {
+	if a.imageGen == a.u.Screen().ImageGen {
 		return
 	}
-	a.imageGen = a.scr.ImageGen
-	used := make(map[*screen.Bitmap]bool, len(a.scr.Images))
-	for _, im := range a.scr.Images {
+	a.imageGen = a.u.Screen().ImageGen
+	used := make(map[*screen.Bitmap]bool, len(a.u.Screen().Images))
+	for _, im := range a.u.Screen().Images {
 		used[im.Bitmap] = true
 	}
 	for b, t := range a.imageTex {
@@ -51,23 +50,5 @@ func (a *App) forgetImageTextures() {
 	for b, t := range a.imageTex {
 		a.gl.Delete(t)
 		delete(a.imageTex, b)
-	}
-}
-
-// minFrameInterval is the shortest time between two animation frames
-// (libghostty asks for no less than a display refresh, 8 ms at 120 Hz).
-const minFrameInterval = 8 * time.Millisecond
-
-// animate moves animated images to their current frame and sets the
-// timer for the next one.
-func (a *App) animate() {
-	next, ok := a.term.Animate(time.Since(a.traceStart))
-	if !ok {
-		a.animAt = time.Time{}
-		return
-	}
-	a.animAt = a.traceStart.Add(next)
-	if soon := time.Now().Add(minFrameInterval); a.animAt.Before(soon) {
-		a.animAt = soon
 	}
 }

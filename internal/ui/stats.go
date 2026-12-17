@@ -1,4 +1,4 @@
-package gui
+package ui
 
 import (
 	"fmt"
@@ -9,41 +9,45 @@ import (
 	"github.com/Shougo/dtty/internal/feed"
 )
 
-// stats counts where the main thread spends its time, for -stats. It is
+// Stats counts where the main thread spends its time, for -stats. It is
 // nil unless asked for, and every use checks that first, so that a normal
 // run pays nothing.
-type stats struct {
+type Stats struct {
 	start    time.Time
 	cgoStart int64
 
-	bytes               int64
-	firstOut, lastOut   time.Time
-	write, sync         phase
-	paint, presentPhase phase
+	bytes             int64
+	firstOut, lastOut time.Time
+	write, sync       Phase
+	// Paint and Present are kept by the platform.
+	Paint, Present Phase
 
 	// feed counts the reads parsed at once and those handed to the
 	// parser goroutine (kept by the reader).
 	feed feed.Counts
 }
 
-// phase is one kind of work: how often it ran and how long it took.
-type phase struct {
+// Phase is one kind of work: how often it ran and how long it took.
+type Phase struct {
 	n   int64
 	dur time.Duration
 }
 
-func newStats() *stats {
-	return &stats{start: time.Now(), cgoStart: runtime.NumCgoCall()}
+func newStats() *Stats {
+	return &Stats{start: time.Now(), cgoStart: runtime.NumCgoCall()}
 }
 
-// since adds the time from t to now to p.
-func (p *phase) since(t time.Time) {
+// Since adds the time from t to now to p.
+func (p *Phase) Since(t time.Time) {
 	p.n++
 	p.dur += time.Since(t)
 }
 
-// output records n bytes of program output fed to the terminal.
-func (s *stats) output(n int) {
+// written records a write of n bytes of program output to the terminal
+// that took d (see session.Options.Written).
+func (s *Stats) written(n int, d time.Duration) {
+	s.write.n++
+	s.write.dur += d
 	now := time.Now()
 	if s.firstOut.IsZero() {
 		s.firstOut = now
@@ -54,7 +58,7 @@ func (s *stats) output(n int) {
 
 // report writes the counts, one "key value" per line so that scripts can
 // read them (scripts/bench/ does).
-func (s *stats) report(w io.Writer) {
+func (s *Stats) report(w io.Writer) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	busy := s.lastOut.Sub(s.firstOut)
@@ -68,8 +72,8 @@ func (s *stats) report(w io.Writer) {
 	}
 	for _, p := range []struct {
 		name string
-		p    phase
-	}{{"write", s.write}, {"sync", s.sync}, {"paint", s.paint}, {"present", s.presentPhase}} {
+		p    Phase
+	}{{"write", s.write}, {"sync", s.sync}, {"paint", s.Paint}, {"present", s.Present}} {
 		line(p.name+"_calls", fmt.Sprint(p.p.n))
 		line(p.name+"_ms", ms(p.p.dur))
 	}

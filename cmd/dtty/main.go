@@ -22,6 +22,7 @@ import (
 	"github.com/Shougo/dtty/internal/config"
 	"github.com/Shougo/dtty/internal/gui"
 	"github.com/Shougo/dtty/internal/screen"
+	"github.com/Shougo/dtty/internal/ui"
 	"github.com/Shougo/dtty/internal/vt"
 )
 
@@ -74,7 +75,7 @@ func main() {
 		command = []string{loginShell()}
 	}
 
-	opt := gui.Options{
+	opt := gui.Options{Options: ui.Options{
 		Cols: cols, Rows: rows,
 		Font:        config.GUIFont(cfg.Font.Family, cfg.Font.Size),
 		FontWide:    config.GUIFont(cfg.Font.WideFamily, cfg.Font.Size),
@@ -94,7 +95,7 @@ func main() {
 		TermName:               cfg.Term,
 		Scrollback:             cfg.Scrollback,
 		Start:                  start,
-	}
+	}}
 	if *fontSpec != "" {
 		opt.Font, opt.FontWide = *fontSpec, ""
 	}
@@ -170,18 +171,18 @@ func cursorStyle(s config.CursorStyle) *screen.CursorShape {
 }
 
 // copyOnSelect converts copy_on_select.
-func copyOnSelect(c config.CopyOnSelect) gui.CopyOnSelect {
+func copyOnSelect(c config.CopyOnSelect) ui.CopyOnSelect {
 	switch c {
 	case config.CopyNone:
-		return gui.CopyNone
+		return ui.CopyNone
 	case config.CopyClipboard:
-		return gui.CopyClipboard
+		return ui.CopyClipboard
 	}
-	return gui.CopyPrimary
+	return ui.CopyPrimary
 }
 
 // linkOptions converts the [link] table.
-func linkOptions(l config.Link) gui.LinkOptions {
+func linkOptions(l config.Link) ui.LinkOptions {
 	var m vt.Mods
 	for _, p := range []struct {
 		c config.Mods
@@ -196,7 +197,7 @@ func linkOptions(l config.Link) gui.LinkOptions {
 			m |= p.v
 		}
 	}
-	return gui.LinkOptions{URL: l.URL, OSC8: l.OSC8, Mods: m, Command: l.Command}
+	return ui.LinkOptions{URL: l.URL, OSC8: l.OSC8, Mods: m, Command: l.Command}
 }
 
 // colors converts the [colors] table for package vt.

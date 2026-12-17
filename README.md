@@ -292,7 +292,9 @@ printf '\e]7501;state=clear\e\\'
 | --- | --- | --- |
 | `cmd/dtty` | command line | new |
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
-| `internal/gui` | SDL3 window, event loop, keys, input method | ported (`internal/gui`) |
+| `internal/gui` | SDL3 window, input, input method, clipboard, OpenGL drawing: the platform of `ui` | ported (`internal/gui`) |
+| `internal/ui` | what keys, the mouse and output do; event loop, frame coalescing, timers (blink, password, autoscroll, toast); no SDL | split from `internal/gui` |
+| `internal/session` | the program on a pty, the reader and parser goroutines, the terminal and its lock | split from `internal/gui` |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
 | `internal/link` | finds the link under the pointer: OSC 8 hyperlinks, URLs (Alacritty's regex and trimming) | new |
 | `internal/status` | OSC 7501 program status records and the title prefix | new |

@@ -1,9 +1,4 @@
-package gui
-
-/*
-#include "sdl.h"
-*/
-import "C"
+package ui
 
 import (
 	"fmt"
@@ -34,13 +29,13 @@ type LinkOptions struct {
 const linkMods = vt.ModShift | vt.ModCtrl | vt.ModAlt | vt.ModSuper
 
 // linksOn reports whether the modifiers held let links be used.
-func (a *App) linksOn(m vt.Mods) bool {
-	o := a.opt.Link
+func (u *UI) linksOn(m vt.Mods) bool {
+	o := u.opt.Link
 	if (!o.URL && !o.OSC8) || len(o.Command) == 0 {
 		return false
 	}
 	need := o.Mods
-	if a.term.MouseTracking() {
+	if u.term.MouseTracking() {
 		need |= vt.ModShift
 	}
 	return m&linkMods&need == need
@@ -49,40 +44,40 @@ func (a *App) linksOn(m vt.Mods) bool {
 // findLink looks for the link under the mouse pointer and underlines it
 // on the screen. It reports whether the underlined cells changed; the
 // caller paints them.
-func (a *App) findLink() bool {
+func (u *UI) findLink() bool {
 	var l link.Link
 	ok := false
-	if a.fonts != nil && a.mouse.inside && !a.mouse.hidden &&
-		(!a.mouse.selecting || a.mouse.linkClick) &&
-		a.linksOn(mods(uint16(C.SDL_GetModState()))) {
-		if col, row, in := a.gridCell(a.mouse.x, a.mouse.y); in {
-			l, ok = a.term.LinkAt(a.scr, col, row, vt.LinkOptions{URL: a.opt.Link.URL, OSC8: a.opt.Link.OSC8})
+	if u.fonts != nil && u.mouse.inside && !u.mouse.hidden &&
+		(!u.mouse.selecting || u.mouse.linkClick) &&
+		u.linksOn(u.p.Mods()) {
+		if col, row, in := u.gridCell(u.mouse.x, u.mouse.y); in {
+			l, ok = u.term.LinkAt(u.scr, col, row, vt.LinkOptions{URL: u.opt.Link.URL, OSC8: u.opt.Link.OSC8})
 		}
 	}
-	a.mouse.link, a.mouse.onLink = l, ok
+	u.mouse.link, u.mouse.onLink = l, ok
 	var spans []screen.Span
 	if ok {
 		spans = l.Spans
 	}
-	changed := a.scr.SetLink(spans)
-	a.updatePointer()
+	changed := u.scr.SetLink(spans)
+	u.updatePointer()
 	return changed
 }
 
-// refreshLink is findLink, painting what changed.
-func (a *App) refreshLink() bool {
-	if !a.findLink() {
+// RefreshLink is findLink, painting what changed.
+func (u *UI) RefreshLink() bool {
+	if !u.findLink() {
 		return false
 	}
-	a.withoutTerm(a.paintDirty)
-	a.drawn = true
+	u.withoutTerm(u.p.PaintDirty)
+	u.drawn = true
 	return true
 }
 
 // gridCell returns the cell under pixel position (x, y), and whether
 // the position is on the grid (not in the padding or outside).
-func (a *App) gridCell(x, y float64) (col, row int, in bool) {
-	g := a.geometry()
+func (u *UI) gridCell(x, y float64) (col, row int, in bool) {
+	g := u.Geometry()
 	if x < 0 || y < 0 || x >= float64(g.Cols*g.CellW) || y >= float64(g.Rows*g.CellH) {
 		return 0, 0, false
 	}
@@ -92,16 +87,16 @@ func (a *App) gridCell(x, y float64) (col, row int, in bool) {
 
 // openLink runs the link command with url, in its own session so that
 // it outlives dtty, without waiting for it.
-func (a *App) openLink(url string) {
+func (u *UI) openLink(url string) {
 	if !link.Openable(url) {
 		// An OSC 8 URI without a scheme: a relative path, or an option
 		// for the command.
 		fmt.Fprintf(os.Stderr, "dtty: not opening %q: no URI scheme\n", url)
 		return
 	}
-	c := a.opt.Link.Command
+	c := u.opt.Link.Command
 	cmd := exec.Command(c[0], append(c[1:len(c):len(c)], url)...)
-	cmd.Env = childEnv()
+	cmd.Env = u.env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty: open link:", err)

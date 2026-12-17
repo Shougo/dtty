@@ -1,0 +1,222 @@
+package ui
+
+import (
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	ghostty "go.mitchellh.com/libghostty"
+
+	"github.com/Shougo/dtty/internal/font"
+	"github.com/Shougo/dtty/internal/vt"
+)
+
+// fake is a Platform without a window. Its events are functions run by
+// Handle, given through events; a wake from the session arrives as
+// wakeEvent and the end of the events as quitEvent.
+type fake struct {
+	u      *UI
+	events chan Event
+
+	mu        sync.Mutex
+	painted   int
+	presented int
+	title     string
+	clipboard map[bool]string
+	pointer   Pointer
+	shown     bool
+}
+
+type wakeEvent struct{}
+type quitEvent struct{}
+
+func newFake() *fake {
+	return &fake{events: make(chan Event, 64), clipboard: map[bool]string{}, shown: true}
+}
+
+func (f *fake) wake() { f.events <- wakeEvent{} }
+
+func (f *fake) Wait(ms int) (Event, bool) {
+	if ms < 0 {
+		return <-f.events, true
+	}
+	select {
+	case ev := <-f.events:
+		return ev, true
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		return nil, false
+	}
+}
+
+func (f *fake) Poll() (Event, bool) {
+	select {
+	case ev := <-f.events:
+		return ev, true
+	default:
+		return nil, false
+	}
+}
+
+func (f *fake) Kind(ev Event) EventKind {
+	switch ev.(type) {
+	case wakeEvent:
+		return EventWake
+	case quitEvent:
+		return EventQuit
+	}
+	return EventOther
+}
+
+func (f *fake) Handle(ev Event) bool { return ev.(func(*UI) bool)(f.u) }
+
+func (f *fake) PaintDirty() {
+	f.u.Screen().TakeDirty()
+	f.mu.Lock()
+	f.painted++
+	f.mu.Unlock()
+}
+
+func (f *fake) Present() {
+	f.mu.Lock()
+	f.presented++
+	f.mu.Unlock()
+}
+
+func (f *fake) SetTitle(t string) { f.title = t }
+func (f *fake) Attention()        {}
+func (f *fake) ClipboardText(primary bool) (string, bool) {
+	t, ok := f.clipboard[primary]
+	return t, ok
+}
+func (f *fake) SetClipboard(text string, primary bool) bool {
+	f.clipboard[primary] = text
+	return true
+}
+func (f *fake) SetPointer(p Pointer)  { f.pointer = p }
+func (f *fake) ShowPointer(show bool) { f.shown = show }
+func (f *fake) Mods() vt.Mods         { return 0 }
+
+// start runs command in a UI on the fake platform, at 40x10 cells.
+func start(t *testing.T, opt Options, command ...string) (*UI, *fake) {
+	t.Helper()
+	fonts, err := font.NewSet("monospace:h11", "", 96, 0)
+	if err != nil {
+		t.Skipf("no font: %v", err)
+	}
+	f := newFake()
+	opt.Cols, opt.Rows = 40, 10
+	opt.Command = command
+	opt.TermName = "xterm-256color"
+	u, err := New(opt, Hooks{Wake: f.wake, Env: os.Environ()})
+	if err != nil {
+		fonts.Close()
+		t.Fatal(err)
+	}
+	f.u = u
+	u.Attach(f)
+	u.SetFonts(fonts)
+	u.Resize(40*fonts.CellW, 10*fonts.CellH)
+	return u, f
+}
+
+// run runs the UI until the program exits or quits, at most for 10 s.
+func run(t *testing.T, u *UI) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- u.Run() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+}
+
+func screenText(u *UI) string {
+	var b strings.Builder
+	s := u.Screen()
+	for r := 0; r < s.Height; r++ {
+		b.WriteString(s.Text(r))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func TestOutputIsPresented(t *testing.T) {
+	u, f := start(t, Options{}, "sh", "-c", `printf '\033]2;the title\007hello'; sleep 0.3`)
+	run(t, u)
+	text := screenText(u)
+	title := f.title
+	u.Close()
+	if !strings.Contains(text, "hello") {
+		t.Errorf("screen:\n%s", text)
+	}
+	if title != "the title" {
+		t.Errorf("title %q", title)
+	}
+	if f.painted == 0 || f.presented == 0 {
+		t.Errorf("painted %d, presented %d", f.painted, f.presented)
+	}
+}
+
+// key types r as the SDL platform delivers it: the key, then its text.
+func key(f *fake, r rune) {
+	k := ghostty.KeyA + ghostty.Key(r-'a')
+	f.events <- func(u *UI) bool {
+		return u.KeyDown(KeyPress{Event: vt.KeyEvent{Key: k, Unshifted: r}, Known: true,
+			Unshifted: r, TextFollows: true})
+	}
+	f.events <- func(u *UI) bool { return u.Commit(string(r)) }
+}
+
+func TestTypedKeysReachTheProgram(t *testing.T) {
+	u, f := start(t, Options{HidePointerWhileTyping: true},
+		"sh", "-c", `stty -echo; read line; printf 'got:%s' "$line"; sleep 0.3`)
+	time.Sleep(200 * time.Millisecond) // stty has run
+	for _, r := range "abc" {
+		key(f, r)
+	}
+	// Enter sends at once (no text follows).
+	f.events <- func(u *UI) bool {
+		return u.KeyDown(KeyPress{Event: vt.KeyEvent{Key: ghostty.KeyEnter}, Known: true})
+	}
+	run(t, u)
+	text := screenText(u)
+	u.Close()
+	if !strings.Contains(text, "got:abc") {
+		t.Errorf("screen:\n%s", text)
+	}
+	if f.shown {
+		t.Error("the pointer is not hidden after typing")
+	}
+}
+
+func TestPasteFromTheClipboard(t *testing.T) {
+	u, f := start(t, Options{}, "sh", "-c", `stty -echo; read line; printf 'got:%s' "$line"; sleep 0.3`)
+	time.Sleep(200 * time.Millisecond)
+	f.clipboard[false] = "pasted\n"
+	f.events <- func(u *UI) bool {
+		return u.KeyDown(KeyPress{Mods: vt.ModShift, Special: KeyInsert})
+	}
+	run(t, u)
+	text := screenText(u)
+	u.Close()
+	if !strings.Contains(text, "got:pasted") {
+		t.Errorf("screen:\n%s", text)
+	}
+}
+
+func TestQuit(t *testing.T) {
+	u, f := start(t, Options{}, "sleep", "30")
+	f.events <- quitEvent{}
+	start := time.Now()
+	run(t, u)
+	u.Close() // hangs up the program
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("quit took %v", d)
+	}
+}

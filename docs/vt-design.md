@@ -383,13 +383,14 @@ the clients of a pane too); per client later if it gets in the way.
 
 Stage 0 (no change in behaviour):
 
-- [ ] Add `internal/session` (pty, feed, terminal, `termMu`, wake callback, exit, password poll)
-- [ ] Add `internal/ui` with platform-neutral events and the `Platform` interface
-- [ ] Move key, mouse, selection, link, blink, toast and timer logic from `gui` to `ui`
+- [x] Add `internal/session` (pty, feed, terminal, `termMu`, wake callback, exit, password poll)
+- [x] Add `internal/ui` with platform-neutral events and the `Platform` interface
+- [x] Move key, mouse, selection, link, blink, toast and timer logic from `gui` to `ui`
 - [ ] Define the `Session` interface that `ui` uses; input as events
-- [ ] `gui` becomes SDL + GL + IME + clipboard only
+  (`ui` still calls `session.Session` and `vt.Terminal` directly)
+- [x] `gui` becomes SDL + GL + IME + clipboard only
 - [ ] Keep the GL drawing (`render.go`) free of SDL, for a later GBM output
-- [ ] Tests: `ui` with a fake platform; bench numbers unchanged
+- [x] Tests: `ui` with a fake platform; bench numbers unchanged
 
 Stage 1:
 

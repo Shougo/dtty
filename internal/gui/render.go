@@ -16,7 +16,6 @@ import (
 	"github.com/Shougo/dtty/internal/font"
 	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/paint"
-	"github.com/Shougo/dtty/internal/pty"
 	"github.com/Shougo/dtty/internal/screen"
 )
 
@@ -63,12 +62,8 @@ func (a *App) loadFontsAt(dpi float64) error {
 // setFonts replaces the font set with f, loaded for dpi.
 func (a *App) setFonts(f *font.Set, dpi float64) {
 	a.fontDPI = dpi
-	if a.fonts != nil {
-		a.fonts.Close()
-	}
-	a.fonts = f
+	a.u.SetFonts(f)
 	a.resetAtlas()
-	a.scr.MarkAllDirty()
 }
 
 func (a *App) resetAtlas() {
@@ -79,8 +74,9 @@ func (a *App) resetAtlas() {
 // windowSize returns the window size in logical units that holds the
 // grid, for the pixel density d.
 func (a *App) windowSize(d float64) (w, h int) {
-	w = int(math.Ceil(float64(a.opt.Cols*a.fonts.CellW) / d))
-	h = int(math.Ceil(float64(a.opt.Rows*a.fonts.CellH) / d))
+	f := a.u.Fonts()
+	w = int(math.Ceil(float64(a.opt.Cols*f.CellW) / d))
+	h = int(math.Ceil(float64(a.opt.Rows*f.CellH) / d))
 	return w, h
 }
 
@@ -97,9 +93,9 @@ func (a *App) show() {
 	C.SDL_ShowWindow(a.win)
 	a.mark("window shown")
 	a.updatePixelSize()
-	a.terminalChanged()
-	a.present()
-	a.refreshAfterResize()
+	a.u.TerminalChanged()
+	a.u.Present()
+	a.u.RefreshAfterResize()
 }
 
 // updatePixelSize reads the drawable size and fits the grid, the
@@ -107,39 +103,24 @@ func (a *App) show() {
 func (a *App) updatePixelSize() {
 	var w, h C.int
 	C.SDL_GetWindowSizeInPixels(a.win, &w, &h)
-	a.pixW, a.pixH = int(w), int(h)
-	cols := max(1, a.pixW/a.fonts.CellW)
-	rows := max(1, a.pixH/a.fonts.CellH)
-	if err := a.term.Resize(cols, rows, a.fonts.CellW, a.fonts.CellH); err != nil {
-		return
-	}
-	pty.SetSize(a.master, pty.Size{Cols: cols, Rows: rows,
-		Width: cols * a.fonts.CellW, Height: rows * a.fonts.CellH})
-	a.scr.MarkAllDirty()
+	a.u.Resize(int(w), int(h))
 }
 
-// refreshAfterResize repaints the whole window again a few frames after
-// it is shown or its size changes. ng needed this on ntw (Wayland,
-// OpenGL): frames presented within about 10 ms of the first configure
-// missed their lower part. Repainting at 16, 33 and 50 ms costs three
-// repaints per size change.
-func (a *App) refreshAfterResize() {
-	now := time.Now()
-	a.refreshAt = append(a.refreshAt[:0], now.Add(16*time.Millisecond),
-		now.Add(33*time.Millisecond), now.Add(50*time.Millisecond))
-}
+// pixW and pixH are the size of the drawable in pixels.
+func (a *App) pixW() int { w, _ := a.u.PixelSize(); return w }
+func (a *App) pixH() int { _, h := a.u.PixelSize(); return h }
 
 // ensureScreenTexture (re)creates the texture that holds the painted grid
 // (in layered mode, its backgrounds). It reports whether the texture is
 // new and must be painted completely.
 func (a *App) ensureScreenTexture() bool {
-	if a.screenTex != nil && a.screenTex.W == max(1, a.pixW) && a.screenTex.H == max(1, a.pixH) {
+	if a.screenTex != nil && a.screenTex.W == max(1, a.pixW()) && a.screenTex.H == max(1, a.pixH()) {
 		return false
 	}
 	a.gl.Delete(a.screenTex)
 	a.gl.Delete(a.textTex)
 	a.textTex = nil
-	a.screenTex = a.gl.NewTarget(max(1, a.pixW), max(1, a.pixH))
+	a.screenTex = a.gl.NewTarget(max(1, a.pixW()), max(1, a.pixH()))
 	return true
 }
 
@@ -156,7 +137,7 @@ func (a *App) ensureTextTexture() bool {
 // transparent clears an area of a layer texture.
 var transparent = glr.Color{}
 
-// paintDirty repaints the changed rows into the screen texture.
+// PaintDirty implements ui.Platform: it repaints the changed rows into the screen texture.
 //
 // Most of the time the grid is painted into one texture, backgrounds
 // and text together ("flat"). Images above the text are drawn over it
@@ -165,18 +146,18 @@ var transparent = glr.Color{}
 // present can draw images between them (see screen.ImageLayer); cells
 // with the default background then stay transparent in the background
 // texture, for images below the backgrounds.
-func (a *App) paintDirty() {
-	if a.stats != nil {
-		defer a.stats.paint.since(time.Now())
+func (a *App) PaintDirty() {
+	if st := a.u.Stats(); st != nil {
+		defer st.Paint.Since(time.Now())
 	}
-	if a.fonts == nil {
+	if a.u.Fonts() == nil {
 		return
 	}
 	full := a.ensureScreenTexture()
 	if a.screenTex == nil {
 		return
 	}
-	if layered := a.scr.HasImagesBelowText(); layered != a.layered {
+	if layered := a.u.Screen().HasImagesBelowText(); layered != a.layered {
 		a.layered = layered
 		full = true
 		if !layered && a.textTex != nil {
@@ -193,25 +174,25 @@ func (a *App) paintDirty() {
 		}
 	}
 	if full {
-		a.scr.MarkAllDirty()
+		a.u.Screen().MarkAllDirty()
 	}
-	rows := a.scr.TakeDirty()
-	gridW := a.scr.Width * a.fonts.CellW
+	rows := a.u.Screen().TakeDirty()
+	gridW := a.u.Screen().Width * a.u.Fonts().CellW
 	texW, texH := a.screenTex.W, a.screenTex.H
 	a.gl.Target(a.screenTex, 0, 0)
 	if a.layered && full {
 		a.gl.Clear(0, 0, texW, texH, transparent)
 	}
-	if full || len(rows) == a.scr.Height {
-		paint.Padding(a, a.scr, a.fonts, a.pixW, a.pixH)
+	if full || len(rows) == a.u.Screen().Height {
+		paint.Padding(a, a.u.Screen(), a.u.Fonts(), a.pixW(), a.pixH())
 	}
 	for _, r := range rows {
 		if !a.layered {
-			paint.Row(a, a.scr, a.fonts, r)
+			paint.Row(a, a.u.Screen(), a.u.Fonts(), r)
 			continue
 		}
-		a.gl.Clear(0, r*a.fonts.CellH, gridW, a.fonts.CellH, transparent)
-		paint.RowBackground(a, a.scr, a.fonts, r, true)
+		a.gl.Clear(0, r*a.u.Fonts().CellH, gridW, a.u.Fonts().CellH, transparent)
+		paint.RowBackground(a, a.u.Screen(), a.u.Fonts(), r, true)
 	}
 	a.flushGlyphs()
 	if a.layered {
@@ -221,59 +202,48 @@ func (a *App) paintDirty() {
 		}
 		for _, r := range rows {
 			if !full {
-				a.gl.Clear(0, r*a.fonts.CellH, gridW, a.fonts.CellH, transparent)
+				a.gl.Clear(0, r*a.u.Fonts().CellH, gridW, a.u.Fonts().CellH, transparent)
 			}
-			paint.RowText(a, a.scr, a.fonts, r)
+			paint.RowText(a, a.u.Screen(), a.u.Fonts(), r)
 		}
 		a.flushGlyphs()
 	}
-	a.gl.Target(nil, a.pixW, a.pixH)
+	a.gl.Target(nil, a.pixW(), a.pixH())
 }
 
-// present shows the screen texture with the images, the cursor and the
-// preedit text on top of it.
-func (a *App) present() {
-	if a.termDirty {
-		a.terminalChanged()
-		a.drawn = false // painted now, presented below
-	}
-	// Presenting reads only a.scr (images are copied into it), so the
-	// reader may parse meanwhile.
-	a.withoutTerm(a.presentScreen)
-}
-
-// presentScreen draws the screen texture, images, cursor and overlays
-// and presents the frame. It must not touch a.term.
-func (a *App) presentScreen() {
-	if a.stats != nil {
-		defer a.stats.presentPhase.since(time.Now())
+// Present implements ui.Platform: it draws the screen texture, images,
+// cursor and overlays and presents the frame. It must not touch the
+// terminal.
+func (a *App) Present() {
+	if st := a.u.Stats(); st != nil {
+		defer st.Present.Since(time.Now())
 	}
 	if a.screenTex == nil {
 		return
 	}
 	a.dropUnusedImages()
-	a.gl.Target(nil, a.pixW, a.pixH)
+	a.gl.Target(nil, a.pixW(), a.pixH())
 	if a.layered {
-		a.FillRect(0, 0, a.pixW, a.pixH, a.scr.DefaultBG)
-		paint.Images(a, a.scr, a.fonts, screen.ImageBelowBackground)
+		a.FillRect(0, 0, a.pixW(), a.pixH(), a.u.Screen().DefaultBG)
+		paint.Images(a, a.u.Screen(), a.u.Fonts(), screen.ImageBelowBackground)
 		a.blit(a.screenTex, glr.Alpha)
-		paint.Images(a, a.scr, a.fonts, screen.ImageBelowText)
+		paint.Images(a, a.u.Screen(), a.u.Fonts(), screen.ImageBelowText)
 		a.blit(a.textTex, glr.Premultiplied)
 	} else {
 		a.blit(a.screenTex, glr.Replace)
 	}
-	paint.Images(a, a.scr, a.fonts, screen.ImageAboveText)
-	if !a.blinkOff || a.preedit.Text != "" {
-		paint.Cursor(a, a.scr, a.fonts, a.focused)
+	paint.Images(a, a.u.Screen(), a.u.Fonts(), screen.ImageAboveText)
+	if a.u.CursorShown() {
+		paint.Cursor(a, a.u.Screen(), a.u.Fonts(), a.u.Focused())
 	}
-	area, candidateX := paint.CursorRect(a.scr, a.fonts), 0
-	if a.preedit.Text != "" {
-		area, candidateX = paint.DrawPreedit(a, a.scr, a.fonts, a.preedit)
+	area, candidateX := paint.CursorRect(a.u.Screen(), a.u.Fonts()), 0
+	if pe := a.u.Preedit(); pe.Text != "" {
+		area, candidateX = paint.DrawPreedit(a, a.u.Screen(), a.u.Fonts(), pe)
 		candidateX -= area.X
 	}
-	if a.toast != "" {
+	if toast := a.u.Toast(); toast != "" {
 		a.flushGlyphs() // the box goes over the cursor's glyph
-		paint.Toast(a, a.scr, a.fonts, a.toast, a.pixW, a.pixH)
+		paint.Toast(a, a.u.Screen(), a.u.Fonts(), toast, a.pixW(), a.pixH())
 	}
 	a.flushGlyphs()
 	a.setIMEArea(area, candidateX)
@@ -282,7 +252,7 @@ func (a *App) presentScreen() {
 		a.presented = true
 		a.mark("first frame presented")
 	}
-	if a.gotOutput && !a.presentedOutput {
+	if a.u.GotOutput() && !a.presentedOutput {
 		a.presentedOutput = true
 		a.mark("first frame with program output presented")
 	}
@@ -295,7 +265,7 @@ func (a *App) blit(t *glr.Texture, b glr.Blend) {
 	if t == nil {
 		return
 	}
-	w, h := float32(min(a.pixW, t.W)), float32(min(a.pixH, t.H))
+	w, h := float32(min(a.pixW(), t.W)), float32(min(a.pixH(), t.H))
 	a.gl.SetBlend(b)
 	a.gl.Draw(t, 0, 0, w, h, 0, 0, w, h, glr.White)
 	a.gl.SetBlend(glr.Alpha)
