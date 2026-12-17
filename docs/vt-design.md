@@ -321,7 +321,7 @@ practical].
 runners may not allow; a QEMU VM with virtio-gpu (felis-tty's demo) is
 possible but slow. Not planned for stage 1.
 
-## 4. Stage 2 outline (not designed in detail)
+## 4. Stage 2: a daemon shared by clients
 
 ### 4.1 Where the boundary goes
 
@@ -379,6 +379,139 @@ the clients of a pane too); per client later if it gets in the way.
   logind's `KillUserProcesses`; a `systemd-run --user` scope may be
   needed.
 
+### 4.5 What `ui` asks of the terminal today
+
+Stage 2 design, written after stage 1 (2026-12-18). Counted in
+`internal/ui` at b21e4e1 [checked]: 30 kinds of calls into
+`session.Session` and `vt.Terminal`. They fall into four groups, and
+the group decides what each becomes across a socket.
+
+| Group | Calls | Across the socket |
+| --- | --- | --- |
+| Input that changes the program or the terminal | `EncodeKey`+`Send`, `EncodePaste`, `EncodeFocus`, `EncodeMouse`, `EncodeArrows`, `Scroll`, `ScrollToBottom`, `SelectPress/Drag/Release`, `ClearSelection`, `AutoscrollTick`, `StatusSeen`, `Resize` | a command, client -> daemon, no reply. Encoding happens in the daemon, which knows the modes |
+| State read after output | `Sync` (cells, cursor, images), `TakeTitle`, `TakeBell`, `TakeAttention`, `PasswordInput`, `Status` | pushed by the daemon, daemon -> client |
+| Flags read while handling input | `MouseTracking`, `WheelSendsArrows`, `HasSelection`, `Autoscroll` | pushed with each frame when they change; the client reads its copy. A flag can be one frame old, as with any terminal that runs the program in another process |
+| Questions with an answer | `SelectionText` (copy), `LinkAt` (OSC 8 link under the pointer) | a request with an id and an asynchronous reply. Copy and link underlining already tolerate a frame of delay |
+
+Kept in the client, because they depend on the client's fonts, size
+or clock: frame coalescing, blink, toast, pointer hiding, link
+underlining (`screen.Link` is drawn by the client), the preedit (GUI),
+the key repeat (VT), clipboard access. Image animation is the
+exception among timers: it runs in the daemon, which owns the images.
+
+**Pixel positions.** Selection and mouse reports take pixel positions
+in a `vt.Geometry`. With clients of different cell sizes, the daemon's
+terminal has the active client's geometry (4.2). A client sends a cell
+and a fraction within the cell (`col + fx`, `row + fy`); the daemon
+turns them into its own pixels. Pixel mouse reports (SGR 1016) then
+report the active client's pixels, as a program expects.
+
+### 4.6 The seam in the code (stage 2, step 1)
+
+`ui` gets a `Session` interface with the calls above, and two
+implementations:
+
+| Implementation | Where | What it does |
+| --- | --- | --- |
+| `local` | standalone `dtty`, `dtty-kms` | today's code: `session.Session` + `vt.Terminal`, one lock, no copies |
+| `remote` | `-session NAME` | encodes commands to the socket; applies pushed frames to the client's `screen.Screen` |
+
+Step 1 changes no behaviour: only `local` exists, and the bench
+(`scripts/bench/run.sh`) and input-latency numbers must not move. This
+is the stage 0 item that was postponed.
+
+### 4.7 Frames and flow control
+
+The daemon owns the terminal and one `screen.Screen` copy of it (the
+`Sync` it does today). Per client it keeps the rows that changed since
+that client's last frame, and the state flags it last sent.
+
+- Output arrives -> the reader feeds the terminal as now -> the daemon
+  syncs at most once per frame, with today's coalescing rules
+  (`quietMs`, `maxDelay`, `inputEcho`) moved from `ui` into it.
+- Each client has **one frame in flight**: the next frame goes when the
+  client acknowledges the last one. A slow client (a VT behind ssh,
+  a busy GPU) gets fewer frames with more rows, never a growing queue.
+  The other clients are not held back.
+- A frame holds the changed rows, the cursor, the default colors, the
+  flags that changed, title/bell/status if changed, and image changes.
+
+### 4.8 Wire format
+
+Measured on the cloud machine (one core, 2.3 GHz Xeon), encode plus
+decode of `screen.Cell` rows, 213 columns [checked]:
+
+| Format | Full screen (60 rows) | One row | Bytes, full screen | Notes |
+| --- | --- | --- | --- | --- |
+| `encoding/gob` | 2.86 ms | 52 µs | about 205 KB | no code to write; reflection |
+| Hand-written, length-prefixed binary | 0.44 ms | 6.7 µs | about 217 KB | about 300 lines with tests [assumed] |
+| JSON | not measured | | larger | no reason to pay for it |
+| Protocol Buffers | not measured | | | a code generator and a dependency for a protocol with no other implementation |
+
+Chosen (small, reversible: daemon and clients are always the same
+build): **hand-written binary**. 2.9 ms per full screen would take a
+sixth of a 60 Hz frame on `cat` of a large file; 0.44 ms does not
+matter. Messages are `length (u32) + type (u8) + payload`, integers as
+varints. A version string is the first message both ways; a mismatch
+closes the connection with a message telling the user to restart the
+session.
+
+### 4.9 Attaching, images, detaching
+
+- **Attach**: the daemon sends a snapshot: size, every row, cursor,
+  colors, flags, title, status, all images. Then frames.
+- **Images**: a bitmap is sent once per client, with an id (the
+  daemon's image id and generation); placements refer to ids. A client
+  drops bitmaps no placement uses (as `glview` does with textures).
+  A 1920x1080 RGBA image is 8 MB: sent once, then free.
+- **Detach**: closing a client's window or `dtty-kms` exiting detaches
+  it; the program goes on. See 6, question 10.
+- **Program exit**: the daemon sends "exited" to every client, which
+  exit, and the daemon exits and removes its socket.
+
+### 4.10 Sizes of clients (decision 6, in detail)
+
+- The last client to send a key, paste or mouse press is active. On
+  becoming active it sends its size; the daemon resizes the pty and the
+  terminal (one `SIGWINCH`).
+- Other clients draw the same grid in their own cell size:
+  - grid smaller than the client: drawn at the top left, the rest in
+    the default background (letterbox);
+  - grid larger: the client shows the rows that hold the cursor,
+    bottom-aligned as a shell would scroll (crop). The selection and
+    mouse still work in grid cells.
+- Typing in a client makes it active at once; no key for "take over".
+
+### 4.11 Starting and the socket
+
+- `dtty -session NAME` and `dtty-kms -session NAME` connect to
+  `$XDG_RUNTIME_DIR/dtty/NAME.sock`. If there is none, the binary
+  starts itself as the daemon: `-daemon NAME` in a new session
+  (`setsid`), stdin/stdout/stderr on `/dev/null`, a log in
+  `$XDG_RUNTIME_DIR/dtty/NAME.log`; then connects. The daemon code is in
+  both binaries, so a VT-only machine needs only `dtty-kms`.
+- The daemon never calls SDL, GL, libseat or libinput. Started from
+  `dtty`, the binary still needs SDL's shared libraries to load, as it
+  does now.
+- Two clients racing to start the same session: the daemon binds the
+  socket with an exclusive lock file first; the loser connects to the
+  winner.
+- A stale socket (daemon killed) is removed when connecting to it fails
+  with `ECONNREFUSED`.
+- `dtty -sessions` lists the sockets that answer.
+- The directory is `0700`; the daemon also checks the peer's uid
+  (`SO_PEERCRED`) and refuses others.
+
+### 4.12 What changes for the user
+
+| | Standalone (today) | `-session NAME` |
+| --- | --- | --- |
+| Closing the window | ends the program | detaches (question 10) |
+| Startup | as now | plus about one connect, or one daemon start [assumed: a few ms] |
+| Input latency | as now | plus two Unix-socket hops [assumed: tens of µs]; to be measured with `latency.sh` |
+| Throughput (`cat`) | as now | plus encoding, about 0.4 ms per full screen |
+| Clipboard | per front end | per front end; question 11 for a shared register |
+
 ## 5. Work items
 
 Stage 0 (no change in behaviour):
@@ -414,12 +547,16 @@ Stage 1 (done in the code; not yet run on a real VT):
 - [x] README: how to run it from a VT
 - [ ] Checks on a real VT (3.9, right column)
 
-Stage 2 (to be designed after stage 1):
+Stage 2 (designed in 4.5 to 4.12; in this order, each step usable on
+its own):
 
-- [ ] Wire format of the `Session` messages and the snapshot
-- [ ] Daemon start on demand, socket, exit with the last program
-- [ ] Size policy (active client owns), letterboxing
-- [ ] Image transfer per client
+- [ ] Step 1: `Session` interface in `ui` and the `local` implementation; bench and latency unchanged
+- [ ] Step 2: wire codec (messages of 4.5, 4.8) with round-trip property tests
+- [ ] Step 3: daemon (`-daemon NAME`): terminal, coalescing, per-client dirty rows, one frame in flight, snapshot, images by id
+- [ ] Step 4: `remote` implementation; `-session NAME` in `dtty` and `dtty-kms`; start on demand, lock, stale sockets, `-sessions`
+- [ ] Step 5: active client and resize; letterbox and crop in other clients
+- [ ] Step 6: tests: two clients in one test process on fake platforms; then by hand, ntw and a VT on one session
+- [ ] Step 7: README; latency and throughput compared with standalone
 
 ## 6. Open questions
 
@@ -436,5 +573,11 @@ Decided on 2026-12-17:
 | 7 | Viewport and selection | shared by all clients at first; a per-client viewport if sharing gets in the way |
 | 8 | Daemon unit | one process per session, started on demand, exits with its program |
 
-Nothing is open for stages 1 and 2 at this level; the stage 2 wire
-format is designed after stage 1.
+Open for stage 2 (2026-12-18):
+
+| # | Question | Options | Recommended | Needed before |
+| --- | --- | --- | --- | --- |
+| 9 | Wire format | hand-written binary / gob | hand-written binary (4.8); decided as a small, reversible choice unless the user objects | step 2 |
+| 10 | Closing a client's window with `-session` | detach (the program goes on) / end the session | detach: that is what a shared session is for; `exit` in the shell ends it | step 4 |
+| 11 | Clipboard between clients | per front end (as decided in 5) / the daemon also keeps the last copy, which the VT pastes from | the daemon keeps it: copy in ntw, paste on the VT | step 4 (later is fine) |
+| 12 | Sessions and logout of ntw | follow logind (`KillUserProcesses`) / start the daemon in a `systemd-run --user` scope so it survives | follow logind at first | step 4 (later is fine) |
