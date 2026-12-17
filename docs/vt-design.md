@@ -1,7 +1,9 @@
 # dtty on the Linux VT: design
 
 Status: draft, no code yet. Written 2026-12-17 against `main` at
-ad13472.
+ad13472. Decided on 2026-12-17: start by hand (3.1), dumb buffers and
+CPU drawing for now with room for other outputs later (3.3), a
+separate `dtty-kms` binary (3.8), no IME on the VT (3.4).
 
 Goal: run dtty on a Linux virtual console (`/dev/ttyN`, no X11 or
 Wayland), drawing with KMS, and later let "dtty on ntw" and "dtty on
@@ -58,8 +60,9 @@ pty (internal/pty)
 | (b) systemd unit in place of getty, as the user, with `PAMName=login` | no (unit as root) | a unit per VT, autologin | No getty step | Autologin on a VT; a broken dtty leaves that VT empty |
 | (c) run as root and start `/bin/login` (vtium) | yes | | A real getty replacement | A root process that parses fonts and images; most work |
 
-Recommendation: (a). (b) can be added later without changing dtty
-itself, since it is only a unit file. (c) is out of scope.
+Decided: (a). Starting dtty directly on a VT, (b), comes later; it
+needs no change in dtty itself, since it is only a unit file. (c) is
+out of scope.
 
 [checked] logind tracks the D-Bus name of the session controller; when
 it goes away (exit or crash, `kill -9` included) logind drops the
@@ -121,7 +124,7 @@ Measured [checked], 1920x1080, grid 213x60 (monospace 11 pt at 96 dpi,
 most drivers and may be slower than the copy above; reading it back is
 very slow [assumed], so dtty never reads from it.
 
-Recommendation: **A**. A typed line repaints one or two rows (well
+Decided: **A** for stage 1, kept replaceable (3.3.1). A typed line repaints one or two rows (well
 under 1 ms); a full scroll at 1080p costs about 4 ms of painting plus
 the copy, inside the existing frame coalescing. At 4K the full repaint
 is about four times as much [assumed], still within one 60 Hz frame.
@@ -159,6 +162,41 @@ Design of A:
    `[font]` size in points means the same physical size as under ntw;
    96 when the size is unknown or absurd. A config key can override it.
 
+#### 3.3.1 Room for other outputs later
+
+Dumb buffers come first, but the KMS front end must not be built
+around them. Only one step differs between ways of drawing: turning a
+frame into a buffer that KMS can scan out. Seat handling, the choice of
+connector and mode, page flips and their events, the main loop, input
+and `ui` are the same for all of them.
+
+```
+kms front end: seat, connector/mode, CRTC, page flip, loop, input
+      |
+      | output interface: Resize(w, h), Paint(rows) / Present(damage) -> FB id
+      |
+      +-- dumbOutput   shadow canvas + CPU painter + 2 dumb buffers  (stage 1)
+      +-- gbmOutput    GBM buffer objects + EGL + glr                (later)
+```
+
+| Possible output | Uses | When it helps |
+| --- | --- | --- |
+| Dumb buffers + CPU (stage 1) | kernel only | always works; rescue |
+| GBM + EGL + `glr` | Mesa | 4K or more, many images, slow CPU |
+| Vulkan (as felis-tty) | Vulkan driver or lavapipe | not planned: heavier than GBM + EGL for the same gain |
+| fbdev (`/dev/fb0`) | kernel, no KMS | very old or odd hardware; no page flip or seat handling [assumed] |
+
+To keep GBM + EGL cheap to add:
+
+- The output interface names only what the front end needs (size,
+  paint the dirty rows, present with damage, give the framebuffer id
+  for the flip), not dumb buffers.
+- Stage 0 keeps the GL drawing in `gui/render.go` free of SDL (it is
+  already, except `SDL_GL_SwapWindow` and the display scale), so that a
+  GBM output can reuse it with an EGL surface instead of an SDL window.
+- `-output dumb|gbm` (or a `[kms]` key) chooses the output, with dumb
+  buffers as the default and the fallback when GBM or EGL fails.
+
 ### 3.4 Input
 
 - **libinput** (cgo, `libinput_udev_create_context` with libseat's
@@ -180,7 +218,7 @@ Design of A:
   arrow, an I-beam over text, a hand over a link, made of rectangles
   like the padlock cursor. "Hide while typing" works as in the GUI. A
   hardware cursor plane is a later optimisation.
-- **IME**: none. There is no Fcitx or IBus without a display server.
+- **IME**: none (decided). There is no Fcitx or IBus without a display server.
   [assumed] Japanese input still works inside Neovim with an in-editor
   input method (skkeleton), which needs no IME.
 - Focus is always "focused" while the seat is enabled.
@@ -255,7 +293,7 @@ shape as the SDL loop, so `ui`'s coalescing rules (`quietMs`,
 | `dtty -kms` in the one binary | + libseat, libinput, libudev | One binary | A release binary that does not start where libseat is missing (Ubuntu desktops do not install libseat1 by default [assumed]) |
 | One binary, libseat/libinput loaded with `dlopen` | unchanged | One binary, no new link dependency | More cgo code, errors only at run time |
 
-Recommendation: `dtty-kms`. Both read the same `config.toml`; `[kms]`
+Decided: `dtty-kms`. Both read the same `config.toml`; `[kms]`
 holds what only the VT needs.
 
 CI and release: install libseat, libinput and xkbcommon development
@@ -345,10 +383,12 @@ Stage 0 (no change in behaviour):
 - [ ] Move key, mouse, selection, link, blink, toast and timer logic from `gui` to `ui`
 - [ ] Define the `Session` interface that `ui` uses; input as events
 - [ ] `gui` becomes SDL + GL + IME + clipboard only
+- [ ] Keep the GL drawing (`render.go`) free of SDL, for a later GBM output
 - [ ] Tests: `ui` with a fake platform; bench numbers unchanged
 
 Stage 1:
 
+- [ ] Output interface of the KMS front end (3.3.1); dumb buffers as its first output
 - [ ] CPU painter (XRGB8888, clip rectangle) in `paint`; test against ImagePainter
 - [ ] Row-clipped layered painting and image damage; property-based test against `paint.Frame`
 - [ ] DRM ioctls in Go: resources, connector, mode, dumb buffers, FB, CRTC, page flip, events, DIRTYFB
@@ -376,12 +416,19 @@ Stage 2 (to be designed after stage 1):
 
 ## 6. Open questions
 
+Decided on 2026-12-17:
+
+| # | Question | Decision |
+| --- | --- | --- |
+| 1 | How dtty starts on a VT | by hand after a getty login (a); starting directly comes later |
+| 2 | How to draw | dumb buffers and CPU now; other outputs (GBM + EGL) later through 3.3.1 |
+| 3 | Binary | a second binary, `dtty-kms` |
+| 4 | IME on the VT | none |
+
+Still open:
+
 | # | Question | Needed by | Recommendation |
 | --- | --- | --- | --- |
-| 1 | Start by hand after a getty login (a) | stage 1 start | yes |
-| 2 | Dumb buffers and CPU drawing rather than GBM/EGL | stage 1 start | yes |
-| 3 | A second binary `dtty-kms` rather than `dtty -kms` | stage 1 start | `dtty-kms` |
-| 4 | No IME on the VT | stage 1 start | none |
 | 5 | Clipboard on the VT: an internal register | during stage 1 | register |
 | 6 | Size policy with several clients | stage 2 | active client owns |
 | 7 | Shared or per-client viewport and selection | stage 2 | shared first |
