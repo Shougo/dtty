@@ -230,7 +230,7 @@ To keep GBM + EGL cheap to add:
 
 | Feature | GUI | VT, stage 1 |
 | --- | --- | --- |
-| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select and OSC 52 store into it; middle click and Shift+Insert paste from it. Lost on exit (decided; a file or copy/paste commands may come later) |
+| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select (and OSC 52, once dtty handles it) store into it; middle click and Shift+Insert paste from it. Lost on exit (decided; a file or copy/paste commands may come later) |
 | Title, OSC 7501 status in the title | window title | not shown |
 | Bell, attention | `SDL_FlashWindow` | nothing (no visual effects) |
 | Open link | runs `link.command` (xdg-open) | off by default; works if the user sets a command |
@@ -392,25 +392,26 @@ Stage 0 (no change in behaviour):
 - [x] Keep the GL drawing free of SDL, for a later GBM output (`internal/glview`)
 - [x] Tests: `ui` with a fake platform; bench numbers unchanged
 
-Stage 1:
+Stage 1 (done in the code; not yet run on a real VT):
 
-- [ ] Output interface of the KMS front end (3.3.1); dumb buffers as its first output
-- [ ] CPU painter (XRGB8888, clip rectangle) in `paint`; test against ImagePainter
-- [ ] Row-clipped layered painting and image damage; property-based test against `paint.Frame`
-- [ ] DRM ioctls in Go: resources, connector, mode, dumb buffers, FB, CRTC, page flip, events, DIRTYFB
-- [ ] Output choice (first connected, or by name) and DPI from the connector
-- [ ] Two-buffer present with damage union and overlays (cursor, toast, pointer)
-- [ ] libseat binding: open, devices, dispatch, enable/disable, switch session
-- [ ] libinput binding through libseat; keyboard and pointer events
-- [ ] xkbcommon binding: keymap from `[kms]`, text, unshifted, modifiers, Compose
-- [ ] evdev -> `vt.Key` table and key repeat timer
-- [ ] VT switch keys (`XF86Switch_VT_n`)
-- [ ] Pointer position, software pointer shapes, hide while typing
-- [ ] Internal clipboard register; OSC 52 into it
-- [ ] KMS main loop (`poll` on seat, input, DRM, eventfd; timers)
-- [ ] `cmd/dtty-kms` and the `[kms]` config table
-- [ ] CI and release: libseat, libinput, xkbcommon; second binary
-- [ ] README: how to run it from a VT
+- [x] Output interface of the KMS front end (3.3.1); dumb buffers as its first output (`internal/kms`)
+- [x] CPU painter (XRGB8888, clip rectangle); test against ImagePainter (in `internal/fb`, not `paint`)
+- [x] Row-clipped layered painting and image damage; property-based test that incremental painting equals a fresh one, and a test against `paint.Frame`
+- [x] DRM ioctls in Go: resources, connector, mode, dumb buffers, FB, CRTC, page flip, events, DIRTYFB
+- [x] Output choice (first connected, or by name) and DPI from the connector
+- [x] Two-buffer present with damage union and overlays (cursor, toast, pointer)
+- [x] libseat binding: open, devices, dispatch, enable/disable, switch session
+- [x] libinput binding through libseat; keyboard and pointer events
+- [x] xkbcommon binding: keymap from `[kms]`, text, unshifted, modifiers, Compose
+- [x] evdev -> `vt.Key` table and key repeat timer
+- [x] VT switch keys (`XF86Switch_VT_n`)
+- [x] Pointer position, software pointer shapes, hide while typing
+- [x] Internal clipboard register
+- [ ] OSC 52 into the register: dtty does not handle OSC 52 yet, in the window either
+- [x] KMS main loop (`poll` on seat, input, DRM and a wake pipe; timers)
+- [x] `cmd/dtty-kms` and the `[kms]` config table
+- [x] CI and release: libseat, libinput, xkbcommon; second binary
+- [x] README: how to run it from a VT
 - [ ] Checks on a real VT (3.9, right column)
 
 Stage 2 (to be designed after stage 1):

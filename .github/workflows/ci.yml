@@ -48,7 +48,9 @@ jobs:
         run: |
           go build -o dtty ./cmd/dtty
           ./dtty -version
-          if ldd dtty | grep -q ghostty; then
+          go build -o dtty-kms ./cmd/dtty-kms
+          ./dtty-kms -version
+          if ldd dtty dtty-kms | grep -q ghostty; then
             echo "libghostty-vt is linked dynamically" >&2
             exit 1
           fi

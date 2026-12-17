@@ -12,6 +12,10 @@ scrollback. There are no tabs or splits, by design.
 The window, input method and drawing code come from
 [ng](https://github.com/Shougo/ng), a small Neovim GUI by the same author.
 
+A second, experimental binary, `dtty-kms`, runs dtty on the Linux VT
+(the text console) without a display server: see
+[On the Linux VT](#on-the-linux-vt-dtty-kms).
+
 ## Prebuilt binaries
 
 Each [release](https://github.com/Shougo/dtty/releases) has archives for
@@ -25,6 +29,9 @@ the last decade, or Mesa's llvmpipe without a GPU).
 tar -xzf dtty-v*-linux-amd64.tar.gz
 ./dtty-v*-linux-amd64/dtty -version
 ```
+
+The archive also holds `dtty-kms`, which needs no SDL or OpenGL but
+libinput, libseat and xkbcommon (installed with most Wayland desktops).
 
 The archives are built by `.github/workflows/release.yml` when a tag
 `v*` is pushed.
@@ -41,9 +48,11 @@ To build from source:
 | C compiler | any (gcc or clang) | cgo |
 | [SDL](https://www.libsdl.org/) | 3.2 or newer | window, input, OpenGL context |
 | FreeType, fontconfig | any | fonts |
+| libinput, libseat, libudev, xkbcommon | libinput 1.19 or newer | `dtty-kms` only: input devices, the seat, the keyboard layout |
 
 On Arch Linux: `pacman -S go zig sdl3 freetype2 fontconfig pkgconf gcc`
-(check that `zig version` is 0.17.x).
+(check that `zig version` is 0.17.x), and for `dtty-kms`
+`pacman -S libinput seatd libxkbcommon`.
 
 The Go bindings are [go-libghostty](https://github.com/mitchellh/go-libghostty)
 (`go.mitchellh.com/libghostty`).
@@ -78,6 +87,7 @@ $HOME/.local/libghostty-vt/
 export PKG_CONFIG_PATH="$HOME/.local/libghostty-vt/lib/pkgconfig"
 go build ./cmd/dtty
 ./dtty
+go build ./cmd/dtty-kms   # optional: the VT front end
 ```
 
 
@@ -243,6 +253,57 @@ scheme (`https:`, `file:`...) are opened.
 On the alternate screen of a program that did not ask for them (less,
 man), the wheel sends up and down arrow keys, three a notch.
 
+## On the Linux VT (dtty-kms)
+
+`dtty-kms` is dtty on the text console, for machines without a desktop
+or when the desktop is broken. It draws with KMS (kernel mode setting)
+into buffers in memory, with the CPU, and reads the keyboard and mouse
+with libinput. It is **experimental**: written against the kernel's and
+libinput's interfaces and tested without real hardware so far.
+
+Log in on a VT (Ctrl+Alt+F3, say) and run it:
+
+```sh
+./dtty-kms
+```
+
+logind (systemd) or seatd lends it the display and the input devices
+while its VT is in front, through libseat; no root or `video` group is
+needed with logind. Ctrl+Alt+F1..F12 switch VTs. When dtty-kms exits,
+even if it is killed, logind or seatd gives the VT back to the text
+console.
+
+It reads the same `config.toml` as dtty, with these keys in a `[kms]`
+table:
+
+```toml
+[kms]
+output = ""          # connector, as "HDMI-A-1"; "" for the first connected
+dpi = 0              # 0: from the display's physical size (96 if unknown)
+xkb_layout = "us"    # also xkb_rules, xkb_model, xkb_variant, xkb_options
+repeat_delay = 600   # ms before a held key repeats
+repeat_rate = 25     # repeats per second, 0 for none
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `kms.output` | first connected | the display to use; other displays are left alone |
+| `kms.dpi` | from the display | pixel density for `font.size`; `-dpi` overrides it |
+| `kms.xkb_*` | xkbcommon's defaults (`XKB_DEFAULT_LAYOUT` and so on) | keyboard layout, as `setxkbmap` names it |
+| `kms.repeat_delay`, `kms.repeat_rate` | `600`, `25` | key repeat, as xkb's defaults |
+
+What differs from the window:
+
+| | dtty | dtty-kms |
+| --- | --- | --- |
+| Size | window size | the display's mode, fixed |
+| Clipboard | the desktop's clipboard and primary selection | one register of dtty-kms's own, lost on exit; selections, Ctrl+Shift+C/V, Shift+Insert and the middle click use it |
+| Input method | Fcitx 5, IBus | none (Compose and dead keys work) |
+| Title, OSC 7501 status, bell | window title, urgency | not shown |
+| Links | `link.command` (`xdg-open`) | opened only if `link.command` is set in the file |
+| Mouse pointer | the desktop's | drawn by dtty-kms: an arrow, an I-beam over text, a blue arrow over a link |
+| Options | | `-output`, `-dpi`; no `-geometry` or `-class` |
+
 ## Images
 
 dtty shows images sent with the
@@ -291,6 +352,12 @@ printf '\e]7501;state=clear\e\\'
 | Package | Role | From ng |
 | --- | --- | --- |
 | `cmd/dtty` | command line | new |
+| `cmd/dtty-kms` | command line of the VT front end | new |
+| `internal/cli` | what both command lines share: config to `ui` options, shell, version | split from `cmd/dtty` |
+| `internal/kms` | VT front end: DRM ioctls, output choice, dumb-buffer output, page flips, the platform of `ui` | new |
+| `internal/fb` | CPU drawing into XRGB8888: painter, shadow canvas kept between frames, composing into page-flipped buffers | new |
+| `internal/xkb` | keyboard for the VT: evdev codes to keys, text, Compose, key repeat (xkbcommon) | new |
+| `internal/seat`, `internal/input` | libseat (logind, seatd) and libinput | new |
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
 | `internal/gui` | SDL3 window, input, input method, clipboard, OpenGL context: the platform of `ui` | ported (`internal/gui`) |
 | `internal/ui` | what keys, the mouse and output do; event loop, frame coalescing, timers (blink, password, autoscroll, toast); no SDL | split from `internal/gui` |
