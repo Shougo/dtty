@@ -380,3 +380,53 @@ func BenchmarkCat(b *testing.B) {
 	b.ReportMetric(float64(frames)/float64(b.N), "frames")
 	b.ReportMetric(float64(buf.Len())/(1<<20)/(b.Elapsed().Seconds()/float64(b.N)), "MiB/s")
 }
+
+// BenchmarkEcho measures from typing a character in a client to the
+// frame that shows its echo (cat on a pty), through the daemon.
+func BenchmarkEcho(b *testing.B) {
+	path, _ := start(b, "cat")
+	c := dial(b, path, version, wire.Size{Cols: 80, Rows: 24, CellW: 9, CellH: 18})
+	c.until("attached", func() bool { return c.frames > 0 })
+	time.Sleep(50 * time.Millisecond)
+	for len(c.msgs) > 0 {
+		c.handle(<-c.msgs)
+	}
+	for b.Loop() {
+		before := c.frames
+		c.send(&wire.Text{Text: "x"})
+		c.until("echo", func() bool { return c.frames > before })
+	}
+}
+
+// BenchmarkEchoLocal is BenchmarkEcho in one process, as standalone
+// dtty runs: from writing to the pty to the wake after the echo was
+// parsed.
+func BenchmarkEchoLocal(b *testing.B) {
+	wake := make(chan struct{}, 1)
+	s, err := session.Start(session.Options{
+		Command: []string{"cat"}, Env: os.Environ(), TermName: "xterm-256color",
+		Cols: 80, Rows: 24, Terminal: vt.Options{TermName: "xterm-256color"},
+		Wake: func() {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	s.Unlock()
+	defer func() {
+		s.Lock()
+		s.Close()
+		s.Unlock()
+	}()
+	for b.Loop() {
+		s.Lock()
+		s.Text("x")
+		s.Unlock()
+		<-wake
+		s.TakeOutput()
+	}
+}

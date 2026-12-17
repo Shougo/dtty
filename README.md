@@ -109,7 +109,8 @@ to another libghostty-vt or Zig, change the defaults of that action
 ## Usage
 
 ```
-dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-e command [args...]]
+dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-trace] [-session name] [-e command [args...]]
+dtty -sessions
 ```
 
 | Option | Default | Meaning |
@@ -121,6 +122,8 @@ dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [
 | `-trace` | off | print startup timings to stderr |
 | `-version` | | print the version (and the libghostty-vt linked in) and exit |
 | `-e` | `command` in the file, else `$SHELL` | run the remaining arguments instead |
+| `-session` | | run the program in session `name`, shared with other windows and VTs (see [Sessions](#sessions)) |
+| `-sessions` | | list the running sessions and exit |
 
 `xterm-ghostty` needs Ghostty's terminfo entry. If it is not installed
 (`infocmp xterm-ghostty` fails), use `-term xterm-256color` or set
@@ -309,7 +312,44 @@ What differs from the window:
 | Title, OSC 7501 status, bell | window title, urgency | not shown |
 | Links | `link.command` (`xdg-open`) | opened only if `link.command` is set in the file |
 | Mouse pointer | the desktop's | drawn by dtty-kms: an arrow, an I-beam over text, a blue arrow over a link |
-| Options | | `-output`, `-dpi`; no `-geometry` or `-class` |
+| Options | | `-output`, `-dpi`; no `-geometry` or `-class`; `-session` and `-sessions` as dtty |
+
+## Sessions
+
+With `-session NAME`, the program does not run in the window's
+process but in a small daemon of its own, which outlives the window:
+
+```sh
+dtty -session work          # in ntw: starts the session, or attaches to it
+# close the window: the program goes on
+dtty-kms -session work      # on a VT, the same program, as it was left
+dtty -sessions              # the sessions running
+```
+
+- The first `-session NAME` starts the daemon: the same binary, run as
+  `-daemon NAME` in a session of its own, with its socket in
+  `$XDG_RUNTIME_DIR/dtty/NAME.sock` and its errors in `NAME.log` beside
+  it. `-e`, `-config` and `-term` count only then; the program's
+  environment is the one of the client that started it.
+- Closing a window or ending dtty-kms detaches. The daemon ends with its
+  program, and so do the clients still attached. To end it from outside,
+  send it SIGTERM.
+- Any number of clients can attach. The terminal has the size of the
+  last one to type, paste or click; the others show it at the top left
+  with the rest blank, or cut to their size around the cursor.
+- The scrollback position and the selection are shared by all clients.
+- What one client copies, the others get too, so dtty-kms can paste what
+  was copied on the desktop.
+- dtty and dtty-kms must be the same build. Attaching to a session that
+  another build started fails with a message: end that program first.
+- Without `-session`, dtty runs as before: no daemon, nothing resident.
+
+Measured in the cloud (no GPU, Xvfb, 120x40, 20 MB of colored text by
+`cat`, 10 runs each, median): 45.5 MiB/s standalone, 67.2 MiB/s in a
+session (the parsing and the drawing are in two processes then). From a
+key to the frame that shows its echo, the daemon adds about 0.09 ms
+(`go test -bench Echo ./internal/daemon`). Input latency on a desktop
+(`scripts/bench/latency.sh`) is not measured yet.
 
 ## Images
 
@@ -368,7 +408,9 @@ printf '\e]7501;state=clear\e\\'
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
 | `internal/gui` | SDL3 window, input, input method, clipboard, OpenGL context: the platform of `ui` | ported (`internal/gui`) |
 | `internal/ui` | what keys, the mouse and output do; event loop, frame coalescing, timers (blink, password, autoscroll, toast); no SDL | split from `internal/gui` |
-| `internal/session` | the program on a pty, the reader and parser goroutines, the terminal and its lock | split from `internal/gui` |
+| `internal/session` | the program on a pty, the reader and parser goroutines, the terminal and its lock; the terminal of `ui` in standalone use | split from `internal/gui` |
+| `internal/daemon` | session daemon: runs a `session` for clients on a Unix socket, frames of changed rows, one frame in flight per client; socket directory, lock and stale sockets | new |
+| `internal/wire` | the protocol between the daemon and its clients: framed messages, cells, frames, bitmaps | new |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
 | `internal/link` | finds the link under the pointer: OSC 8 hyperlinks, URLs (Alacritty's regex and trimming) | new |
 | `internal/status` | OSC 7501 program status records and the title prefix | new |
