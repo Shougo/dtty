@@ -4,7 +4,9 @@ Status: draft, no code yet. Written 2026-12-17 against `main` at
 ad13472. Decided on 2026-12-17: start by hand (3.1), dumb buffers and
 CPU drawing for now with room for other outputs later (3.3), a
 separate `dtty-kms` binary (3.8), no IME on the VT (3.4), an internal
-clipboard register on the VT (3.5).
+clipboard register on the VT (3.5). For stage 2: the last client to
+type owns the size, viewport and selection are shared, one daemon per
+session started on demand (6).
 
 Goal: run dtty on a Linux virtual console (`/dev/ttyN`, no X11 or
 Wayland), drawing with KMS, and later let "dtty on ntw" and "dtty on
@@ -353,7 +355,7 @@ own cells.
 libghostty keeps one viewport and one selection per terminal
 [checked]. Per-client ones mean saving and restoring them around each
 client's sync, or keeping the selection client side over its own copy
-(felis). Recommendation: shared at first (tmux's copy mode is shared by
+(felis). Decided: shared at first (tmux's copy mode is shared by
 the clients of a pane too); per client later if it gets in the way.
 
 ### 4.4 Other points for stage 2
@@ -361,10 +363,12 @@ the clients of a pane too); per client later if it gets in the way.
 - Socket in `$XDG_RUNTIME_DIR/dtty/` (`0700`). [assumed] logind keeps
   one runtime directory per user while any of their sessions is alive,
   so the ntw session and a VT login see the same one.
-- dtty does not stay resident today, by design. The daemon should start
-  on demand with the first client that asks for a shared session and
-  exit with its last program; `dtty` without that option stays
-  standalone.
+- dtty does not stay resident today, by design. Decided: one daemon
+  process per session, started on demand by the first client that asks
+  for it (`dtty -session NAME` attaches, or starts it if missing), and
+  exiting with its program. One crash takes down one session only. The
+  list of sessions is the list of sockets. `dtty` without that option
+  stays standalone.
 - Daemon and clients are the same build; a version mismatch is refused
   rather than negotiated (felis negotiates; dtty does not need to).
 - The program's environment comes from whoever started the daemon
@@ -426,11 +430,9 @@ Decided on 2026-12-17:
 | 3 | Binary | a second binary, `dtty-kms` |
 | 4 | IME on the VT | none |
 | 5 | Clipboard on the VT | an internal register; a file under `$XDG_RUNTIME_DIR` or copy/paste commands can be added later by changing where it stores |
+| 6 | Size with several clients | the last client to type owns it; the others letterbox |
+| 7 | Viewport and selection | shared by all clients at first; a per-client viewport if sharing gets in the way |
+| 8 | Daemon unit | one process per session, started on demand, exits with its program |
 
-Still open:
-
-| # | Question | Needed by | Recommendation |
-| --- | --- | --- | --- |
-| 6 | Size policy with several clients | stage 2 | active client owns |
-| 7 | Shared or per-client viewport and selection | stage 2 | shared first |
-| 8 | Daemon per user or per session; start on demand | stage 2 | on demand |
+Nothing is open for stages 1 and 2 at this level; the stage 2 wire
+format is designed after stage 1.
