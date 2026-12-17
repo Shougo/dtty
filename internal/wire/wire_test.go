@@ -78,8 +78,6 @@ func frameGen(t *pbt.T) *Frame {
 		},
 		DefaultFG:        colorGen().Draw(t, "fg"),
 		DefaultBG:        colorGen().Draw(t, "bg"),
-		CursorText:       colorGen().Draw(t, "cursor text"),
-		HasCursorText:    b.Draw(t, "has cursor text"),
 		PasswordInput:    b.Draw(t, "password"),
 		MouseTracking:    b.Draw(t, "mouse tracking"),
 		WheelSendsArrows: b.Draw(t, "wheel arrows"),

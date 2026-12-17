@@ -413,7 +413,7 @@ implementations:
 
 | Implementation | Where | What it does |
 | --- | --- | --- |
-| `local` | standalone `dtty`, `dtty-kms` | today's code: `session.Session` + `vt.Terminal`, one lock, no copies |
+| `local` (in the code: `session.Session` itself, since step 3) | standalone `dtty`, `dtty-kms` | today's code: `session.Session` + `vt.Terminal`, one lock, no copies |
 | `remote` | `-session NAME` | encodes commands to the socket; applies pushed frames to the client's `screen.Screen` |
 
 Step 1 changes no behaviour: only `local` exists, and the bench
@@ -552,7 +552,7 @@ its own):
 
 - [x] Step 1: `Session` interface in `ui` (named `ui.Terminal`) and the `local` implementation; throughput unchanged (20 MB `cat` under Xvfb, 20 runs each, median 47.7 MiB/s for both); input latency not measured (no change on that path but an interface call)
 - [x] Step 2: wire codec (messages of 4.5, 4.8) with round-trip property tests (`internal/wire`: 25 message types; a cell repeats no colors equal to the cell before; 213x60 encode + decode 0.62 ms and 68 KB, one row 10 µs; truncated and corrupted input is refused without a panic)
-- [ ] Step 3: daemon (`-daemon NAME`): terminal, coalescing, per-client dirty rows, one frame in flight, snapshot, images by id
+- [x] Step 3: daemon (`-daemon NAME`): terminal, coalescing, per-client dirty rows, one frame in flight, snapshot, images by id (`internal/daemon`, serving a listener it is given; the flag, the socket and starting on demand are step 4. `local` became `session.Session` itself, which the daemon calls too. The active client's size is already applied (part of step 5). Tests over a Unix socket: attach, input, two clients with one holding its frames, detach, exit, selection and link answers, bitmaps once per client, version mismatch. `cat` of 20 MB to one client that applies every frame: 77 MiB/s, 17 frames, no painting)
 - [ ] Step 4: `remote` implementation; `-session NAME` in `dtty` and `dtty-kms`; start on demand, lock, stale sockets, `-sessions`
 - [ ] Step 5: active client and resize; letterbox and crop in other clients
 - [ ] Step 6: tests: two clients in one test process on fake platforms; then by hand, ntw and a VT on one session

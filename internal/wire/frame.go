@@ -18,8 +18,6 @@ type Frame struct {
 
 	Cursor               screen.Cursor
 	DefaultFG, DefaultBG screen.Color
-	CursorText           screen.Color
-	HasCursorText        bool
 	PasswordInput        bool
 
 	// Flags the client reads while handling input (4.5).
@@ -60,7 +58,6 @@ type Placement struct {
 // Bits of the frame's flags.
 const (
 	fFull = 1 << iota
-	fHasCursorText
 	fPasswordInput
 	fMouseTracking
 	fWheelSendsArrows
@@ -85,7 +82,6 @@ func (m *Frame) put(e *encoder) {
 		}
 	}
 	set(m.Full, fFull)
-	set(m.HasCursorText, fHasCursorText)
 	set(m.PasswordInput, fPasswordInput)
 	set(m.MouseTracking, fMouseTracking)
 	set(m.WheelSendsArrows, fWheelSendsArrows)
@@ -107,7 +103,6 @@ func (m *Frame) put(e *encoder) {
 	e.rgb(uint32(m.Cursor.Color))
 	e.rgb(uint32(m.DefaultFG))
 	e.rgb(uint32(m.DefaultBG))
-	e.rgb(uint32(m.CursorText))
 	e.int(m.Autoscroll)
 	if m.HasTitle {
 		e.str(m.Title)
@@ -137,7 +132,6 @@ func (m *Frame) get(d *decoder) {
 		d.fail(fmt.Errorf("wire: frame flags %#x", f))
 	}
 	m.Full = f&fFull != 0
-	m.HasCursorText = f&fHasCursorText != 0
 	m.PasswordInput = f&fPasswordInput != 0
 	m.MouseTracking = f&fMouseTracking != 0
 	m.WheelSendsArrows = f&fWheelSendsArrows != 0
@@ -161,7 +155,6 @@ func (m *Frame) get(d *decoder) {
 	m.Cursor.Color = screen.Color(d.rgb())
 	m.DefaultFG = screen.Color(d.rgb())
 	m.DefaultBG = screen.Color(d.rgb())
-	m.CursorText = screen.Color(d.rgb())
 	m.Autoscroll = d.int()
 	if m.HasTitle {
 		m.Title = d.str()

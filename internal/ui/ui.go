@@ -239,7 +239,7 @@ func New(opt Options, h Hooks) (*UI, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.t = newLocal(sess)
+	u.t = sess
 	u.scr = screen.New(opt.Cols, opt.Rows)
 	if opt.CursorText != nil {
 		u.scr.CursorText, u.scr.HasCursorText = *opt.CursorText, true
