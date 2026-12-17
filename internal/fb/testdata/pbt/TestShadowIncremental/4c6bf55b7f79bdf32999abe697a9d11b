@@ -1,0 +1,109 @@
+go.ymotongpoo.com/pbt v1
+size 42
+# cols (IntRange(1, 10)) = 2
+# rows (IntRange(1, 5)) = 1
+# pad x (IntRange(0, 3)) = 0
+# pad y (IntRange(0, 3)) = 0
+# steps (IntRange(0, 20)) = 17
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 0
+# bg (Map(IntRange(0, 16777215))) = 0x0
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 0
+# bg (Map(IntRange(0, 16777215))) = 0x0
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 0
+# bg (Map(IntRange(0, 16777215))) = 0x0
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 3
+# images (IntRange(0, 2)) = 1
+# image color (Map(IntRange(0, 16777215))) = 0x0
+# image alpha (IntRange(1, 255)) = 1
+# layer (IntRange(0, 2)) = 0
+# image x (IntRange(-9, 18)) = 0
+# image y (IntRange(-9, 18)) = 0
+# image w (IntRange(1, 18)) = 1
+# image h (IntRange(1, 18)) = 1
+# op (IntRange(0, 5)) = 5
+# op (IntRange(0, 5)) = 5
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 1
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 1
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 1
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 4
+# default bg (Map(IntRange(0, 16777215))) = 0x0
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 1
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 4
+# default bg (Map(IntRange(0, 16777215))) = 0x0
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 1
+# text (SampledFrom(12 values)) = " "
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 1
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 4
+# default bg (Map(IntRange(0, 16777215))) = 0x1
+# op (IntRange(0, 5)) = 0
+# row (IntRange(0, 0)) = 0
+# col (IntRange(0, 1)) = 0
+# text (SampledFrom(12 values)) = " "
+# wide (IntRange(0, 2)) = 0
+# fg (Map(IntRange(0, 16777215))) = 0x0
+# colored bg (IntRange(0, 1)) = 1
+# underline (IntRange(0, 3)) = 0
+# op (IntRange(0, 5)) = 5
+# op (IntRange(0, 5)) = 3
+# images (IntRange(0, 2)) = 0
+choices
+1 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+3 1 0 0 0 0 0 0 0 5 5 0 0 0 0 0
+0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0
+0 1 0 4 0 0 0 0 0 0 0 1 0 4 0 0
+0 1 0 0 1 0 4 1 0 0 0 0 0 0 1 0
+5 3 0
