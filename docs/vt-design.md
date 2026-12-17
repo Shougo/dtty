@@ -3,7 +3,8 @@
 Status: draft, no code yet. Written 2026-12-17 against `main` at
 ad13472. Decided on 2026-12-17: start by hand (3.1), dumb buffers and
 CPU drawing for now with room for other outputs later (3.3), a
-separate `dtty-kms` binary (3.8), no IME on the VT (3.4).
+separate `dtty-kms` binary (3.8), no IME on the VT (3.4), an internal
+clipboard register on the VT (3.5).
 
 Goal: run dtty on a Linux virtual console (`/dev/ttyN`, no X11 or
 Wayland), drawing with KMS, and later let "dtty on ntw" and "dtty on
@@ -227,7 +228,7 @@ To keep GBM + EGL cheap to add:
 
 | Feature | GUI | VT, stage 1 |
 | --- | --- | --- |
-| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select and OSC 52 store into it; middle click and Shift+Insert paste from it. Lost on exit |
+| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select and OSC 52 store into it; middle click and Shift+Insert paste from it. Lost on exit (decided; a file or copy/paste commands may come later) |
 | Title, OSC 7501 status in the title | window title | not shown |
 | Bell, attention | `SDL_FlashWindow` | nothing (no visual effects) |
 | Open link | runs `link.command` (xdg-open) | off by default; works if the user sets a command |
@@ -424,12 +425,12 @@ Decided on 2026-12-17:
 | 2 | How to draw | dumb buffers and CPU now; other outputs (GBM + EGL) later through 3.3.1 |
 | 3 | Binary | a second binary, `dtty-kms` |
 | 4 | IME on the VT | none |
+| 5 | Clipboard on the VT | an internal register; a file under `$XDG_RUNTIME_DIR` or copy/paste commands can be added later by changing where it stores |
 
 Still open:
 
 | # | Question | Needed by | Recommendation |
 | --- | --- | --- | --- |
-| 5 | Clipboard on the VT: an internal register | during stage 1 | register |
 | 6 | Size policy with several clients | stage 2 | active client owns |
 | 7 | Shared or per-client viewport and selection | stage 2 | shared first |
 | 8 | Daemon per user or per session; start on demand | stage 2 | on demand |
