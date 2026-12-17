@@ -257,19 +257,31 @@ xkb_layout = "jp"
 xkb_options = "ctrl:nocaps"
 repeat_delay = 250
 repeat_rate = 40
+
+[kms.touchpad]
+accel = 0.5
+tap = true
+dwt = true
+natural_scroll = false
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
+	tp := cfg.KMS.Touchpad
+	if tp.Accel == nil || *tp.Accel != 0.5 || tp.Tap == nil || !*tp.Tap || tp.DWT == nil || !*tp.DWT || tp.NaturalScroll == nil || *tp.NaturalScroll {
+		t.Errorf("touchpad = %+v", tp)
+	}
+	cfg.KMS.Touchpad = Touchpad{}
 	want := KMS{Output: "HDMI-A-1", DPI: 140.5, XKBLayout: "jp", XKBOptions: "ctrl:nocaps", RepeatDelay: 250, RepeatRate: 40}
 	if cfg.KMS != want {
 		t.Errorf("kms = %+v, want %+v", cfg.KMS, want)
 	}
 	for src, msg := range map[string]string{
-		"[kms]\ndpi = -1":          "kms.dpi",
-		"[kms]\nrepeat_rate = -1":  "kms.repeat_rate",
-		"[kms]\nrepeat_delay = -5": "kms.repeat_delay",
-		"[kms]\nseat = \"seat1\"":  "seat",
+		"[kms]\ndpi = -1":           "kms.dpi",
+		"[kms]\nrepeat_rate = -1":   "kms.repeat_rate",
+		"[kms]\nrepeat_delay = -5":  "kms.repeat_delay",
+		"[kms.touchpad]\naccel = 2": "kms.touchpad.accel",
+		"[kms]\nseat = \"seat1\"":   "seat",
 	} {
 		if _, err := Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("Parse(%q) = %v, want an error about %s", src, err, msg)

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Shougo/dtty/internal/cli"
+	"github.com/Shougo/dtty/internal/input"
 	"github.com/Shougo/dtty/internal/kms"
 	"github.com/Shougo/dtty/internal/xkb"
 )
@@ -70,6 +71,10 @@ func main() {
 			Options: cfg.KMS.XKBOptions,
 		},
 		RepeatDelay: time.Duration(cfg.KMS.RepeatDelay) * time.Millisecond,
+		Touchpad: input.Touchpad{
+			Accel: cfg.KMS.Touchpad.Accel, Tap: cfg.KMS.Touchpad.Tap,
+			DWT: cfg.KMS.Touchpad.DWT, NaturalScroll: cfg.KMS.Touchpad.NaturalScroll,
+		},
 	}
 	if cfg.KMS.RepeatRate > 0 {
 		opt.RepeatInterval = time.Second / time.Duration(cfg.KMS.RepeatRate)

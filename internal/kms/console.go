@@ -35,6 +35,8 @@ type Options struct {
 	// RepeatDelay and RepeatInterval time key repeats; an interval of 0
 	// turns them off.
 	RepeatDelay, RepeatInterval time.Duration
+	// Touchpad configures touchpads.
+	Touchpad input.Touchpad
 }
 
 // Console is the VT front end: the ui.Platform of a UI shown with KMS
@@ -180,7 +182,7 @@ func Run(opt Options) error {
 		return err
 	}
 	defer c.kbd.Close()
-	if c.in, err = input.New(c.seat.Name(), c.seat); err != nil {
+	if c.in, err = input.New(c.seat.Name(), c.seat, opt.Touchpad); err != nil {
 		return err
 	}
 	defer c.in.Close()

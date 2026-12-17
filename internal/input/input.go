@@ -56,13 +56,26 @@ type Device interface {
 	CloseDevice(fd, id int)
 }
 
+// Touchpad configures touchpads. A nil field keeps libinput's default.
+type Touchpad struct {
+	// Accel is the pointer speed, from -1 (slowest) to 1 (fastest).
+	Accel *float64
+	// Tap makes a tap a click.
+	Tap *bool
+	// DWT disables the touchpad while typing.
+	DWT *bool
+	// NaturalScroll scrolls the content with the fingers.
+	NaturalScroll *bool
+}
+
 // Input is a libinput context for the devices of one seat.
 type Input struct {
-	li   *C.struct_libinput
-	udev *C.struct_udev
-	h    cgo.Handle
-	dev  Device
-	ids  map[int]int // fd -> the seat's device id
+	li       *C.struct_libinput
+	udev     *C.struct_udev
+	h        cgo.Handle
+	dev      Device
+	ids      map[int]int // fd -> the seat's device id
+	touchpad Touchpad
 }
 
 //export dttyInputOpen
@@ -90,9 +103,10 @@ func dttyInputClose(h C.uintptr_t, fd C.int) {
 }
 
 // New creates a libinput context for the input devices of the seat
-// named seat (as seat0), opened through dev.
-func New(seat string, dev Device) (*Input, error) {
-	in := &Input{dev: dev, ids: map[int]int{}}
+// named seat (as seat0), opened through dev, with touchpads configured
+// as tp.
+func New(seat string, dev Device, tp Touchpad) (*Input, error) {
+	in := &Input{dev: dev, ids: map[int]int{}, touchpad: tp}
 	in.udev = C.udev_new()
 	if in.udev == nil {
 		return nil, errors.New("input: cannot create a udev context")
@@ -148,6 +162,9 @@ func (in *Input) Read(fn func(Event)) error {
 		e := C.libinput_get_event(in.li)
 		if e == nil {
 			return nil
+		}
+		if C.libinput_event_get_type(e) == C.LIBINPUT_EVENT_DEVICE_ADDED {
+			in.configure(C.libinput_event_get_device(e))
 		}
 		ev, ok := convert(e)
 		C.libinput_event_destroy(e)
@@ -222,4 +239,42 @@ func convert(e *C.struct_libinput_event) (Event, bool) {
 		return ev, true
 	}
 	return Event{}, false
+}
+
+// isTouchpad reports whether a device is a touchpad: one that can tap.
+func isTouchpad(d *C.struct_libinput_device) bool {
+	return C.libinput_device_config_tap_get_finger_count(d) > 0
+}
+
+// configure applies the touchpad settings to a new touchpad. A setting
+// the device lacks is skipped.
+func (in *Input) configure(d *C.struct_libinput_device) {
+	tp := in.touchpad
+	if !isTouchpad(d) {
+		return
+	}
+	if tp.Tap != nil {
+		v := C.enum_libinput_config_tap_state(C.LIBINPUT_CONFIG_TAP_DISABLED)
+		if *tp.Tap {
+			v = C.LIBINPUT_CONFIG_TAP_ENABLED
+		}
+		C.libinput_device_config_tap_set_enabled(d, v)
+	}
+	if tp.DWT != nil && C.libinput_device_config_dwt_is_available(d) != 0 {
+		v := C.enum_libinput_config_dwt_state(C.LIBINPUT_CONFIG_DWT_DISABLED)
+		if *tp.DWT {
+			v = C.LIBINPUT_CONFIG_DWT_ENABLED
+		}
+		C.libinput_device_config_dwt_set_enabled(d, v)
+	}
+	if tp.Accel != nil && C.libinput_device_config_accel_is_available(d) != 0 {
+		C.libinput_device_config_accel_set_speed(d, C.double(min(1, max(-1, *tp.Accel))))
+	}
+	if tp.NaturalScroll != nil && C.libinput_device_config_scroll_has_natural_scroll(d) != 0 {
+		v := C.int(0)
+		if *tp.NaturalScroll {
+			v = 1
+		}
+		C.libinput_device_config_scroll_set_natural_scroll_enabled(d, v)
+	}
 }

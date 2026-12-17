@@ -283,6 +283,12 @@ dpi = 0              # 0: from the display's physical size (96 if unknown)
 xkb_layout = "us"    # also xkb_rules, xkb_model, xkb_variant, xkb_options
 repeat_delay = 600   # ms before a held key repeats
 repeat_rate = 25     # repeats per second, 0 for none
+
+[kms.touchpad]       # unset keys keep libinput's defaults
+accel = 0.5          # pointer speed, -1 to 1
+tap = true           # tap to click
+dwt = true           # disable while typing
+natural_scroll = false
 ```
 
 | Key | Default | Meaning |
@@ -291,6 +297,7 @@ repeat_rate = 25     # repeats per second, 0 for none
 | `kms.dpi` | from the display | pixel density for `font.size`; `-dpi` overrides it |
 | `kms.xkb_*` | xkbcommon's defaults (`XKB_DEFAULT_LAYOUT` and so on) | keyboard layout, as `setxkbmap` names it |
 | `kms.repeat_delay`, `kms.repeat_rate` | `600`, `25` | key repeat, as xkb's defaults |
+| `kms.touchpad.*` | libinput's (no tap, speed 0) | touchpad speed, tap to click, disable while typing, natural scrolling; a compositor sets these under a desktop |
 
 What differs from the window:
 

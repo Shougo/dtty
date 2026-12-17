@@ -184,6 +184,18 @@ type KMS struct {
 	// RepeatRate the repeats per second (0: keys do not repeat).
 	RepeatDelay int
 	RepeatRate  int
+	// Touchpad is the [kms.touchpad] table.
+	Touchpad Touchpad
+}
+
+// Touchpad configures touchpads under dtty-kms (under a display
+// server, the compositor does). A nil field keeps libinput's default.
+type Touchpad struct {
+	// Accel is the pointer speed, from -1 to 1.
+	Accel *float64
+	// Tap makes a tap a click; DWT disables the touchpad while typing;
+	// NaturalScroll scrolls the content with the fingers.
+	Tap, DWT, NaturalScroll *bool
 }
 
 // CopyOnSelect is where a selection made with the mouse is copied.
@@ -325,6 +337,12 @@ type file struct {
 		XKBOptions  *string  `toml:"xkb_options"`
 		RepeatDelay *int     `toml:"repeat_delay"`
 		RepeatRate  *int     `toml:"repeat_rate"`
+		Touchpad    struct {
+			Accel         *float64 `toml:"accel"`
+			Tap           *bool    `toml:"tap"`
+			DWT           *bool    `toml:"dwt"`
+			NaturalScroll *bool    `toml:"natural_scroll"`
+		} `toml:"touchpad"`
 	} `toml:"kms"`
 }
 
@@ -513,6 +531,11 @@ func parseKMS(k *KMS, f *file) error {
 		}
 		k.RepeatRate = *f.KMS.RepeatRate
 	}
+	t := f.KMS.Touchpad
+	if t.Accel != nil && (*t.Accel < -1 || *t.Accel > 1) {
+		return errors.New("kms.touchpad.accel: must be from -1 to 1")
+	}
+	k.Touchpad = Touchpad{Accel: t.Accel, Tap: t.Tap, DWT: t.DWT, NaturalScroll: t.NaturalScroll}
 	return nil
 }
 
