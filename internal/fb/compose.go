@@ -41,16 +41,18 @@ func (c *Composer) Invalidate() {
 }
 
 // Frame puts the next frame together in the next buffer of the ring and
-// returns its index. damage is what changed in the shadow since the last
-// frame; overlay draws the overlays.
-func (c *Composer) Frame(damage []image.Rectangle, overlay func(p paint.Painter)) int {
+// returns its index and the area of the buffer that changed. damage is
+// what changed in the shadow since the last frame; overlay draws the
+// overlays.
+func (c *Composer) Frame(damage []image.Rectangle, overlay func(p paint.Painter)) (int, []image.Rectangle) {
 	for i := range c.owed {
 		c.owed[i] = append(c.owed[i], damage...)
 	}
 	b := c.next
 	c.next = (c.next + 1) % len(c.bufs)
 	buf := c.bufs[b]
-	for _, r := range merge(c.owed[b]) {
+	changed := merge(c.owed[b])
+	for _, r := range changed {
 		buf.CopyFrom(c.shadow, r)
 	}
 	c.owed[b] = c.owed[b][:0]
@@ -59,8 +61,9 @@ func (c *Composer) Frame(damage []image.Rectangle, overlay func(p paint.Painter)
 		overlay(rec)
 		// Gone from the next frame of this buffer: copied over again.
 		c.owed[b] = append(c.owed[b], rec.area...)
+		changed = append(changed, rec.area...)
 	}
-	return b
+	return b, changed
 }
 
 // merge reduces rectangles that are mostly rows of the full width to

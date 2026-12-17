@@ -195,7 +195,7 @@ func TestComposer(t *testing.T) {
 					p.FillRect(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), colors[i])
 				}
 			}
-			b := comp.Frame(damage, draw)
+			b, _ := comp.Frame(damage, draw)
 			want := NewCanvas(w, h)
 			want.CopyFrom(shadow, shadow.Bounds())
 			draw(NewPainter(want))
