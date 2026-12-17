@@ -14,7 +14,10 @@ import (
 type Frame struct {
 	Full          bool
 	Width, Height int
-	Lines         []Line
+	// CellW and CellH are the cell size of the terminal, in pixels:
+	// the active client's (4.10). Images are placed in these pixels.
+	CellW, CellH int
+	Lines        []Line
 
 	Cursor               screen.Cursor
 	DefaultFG, DefaultBG screen.Color
@@ -97,6 +100,8 @@ func (m *Frame) put(e *encoder) {
 
 	e.int(m.Width)
 	e.int(m.Height)
+	e.int(m.CellW)
+	e.int(m.CellH)
 	e.int(m.Cursor.Row)
 	e.int(m.Cursor.Col)
 	e.u8(uint8(m.Cursor.Shape))
@@ -146,6 +151,8 @@ func (m *Frame) get(d *decoder) {
 
 	m.Width = d.int()
 	m.Height = d.int()
+	m.CellW = d.int()
+	m.CellH = d.int()
 	m.Cursor.Row = d.int()
 	m.Cursor.Col = d.int()
 	m.Cursor.Shape = screen.CursorShape(d.u8())

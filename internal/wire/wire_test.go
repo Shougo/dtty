@@ -67,6 +67,8 @@ func frameGen(t *pbt.T) *Frame {
 		Full:   b.Draw(t, "full"),
 		Width:  pbt.IntRange(1, 500).Draw(t, "width"),
 		Height: pbt.IntRange(1, 200).Draw(t, "height"),
+		CellW:  pbt.IntRange(1, 100).Draw(t, "cell w"),
+		CellH:  pbt.IntRange(1, 100).Draw(t, "cell h"),
 		Cursor: screen.Cursor{
 			Row:      intGen().Draw(t, "cursor row"),
 			Col:      intGen().Draw(t, "cursor col"),

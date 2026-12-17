@@ -103,6 +103,7 @@ type Daemon struct {
 // state is what a frame carries besides rows, title, bell and images.
 type state struct {
 	width, height        int
+	cellW, cellH         int
 	cursor               screen.Cursor
 	defaultFG, defaultBG screen.Color
 	passwordInput        bool
@@ -574,6 +575,7 @@ func (d *Daemon) sync(now time.Time) {
 	}
 	d.state = state{
 		width: d.scr.Width, height: d.scr.Height,
+		cellW: d.cellW, cellH: d.cellH,
 		cursor:    d.scr.Cursor,
 		defaultFG: d.scr.DefaultFG, defaultBG: d.scr.DefaultBG,
 		passwordInput:    d.scr.PasswordInput,
@@ -632,6 +634,7 @@ func (d *Daemon) push(c *client) {
 	f := wire.Frame{
 		Full:  first,
 		Width: s.width, Height: s.height,
+		CellW: d.cellW, CellH: d.cellH,
 		Cursor:    s.cursor,
 		DefaultFG: s.defaultFG, DefaultBG: s.defaultBG,
 		PasswordInput:    s.passwordInput,

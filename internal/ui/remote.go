@@ -52,11 +52,16 @@ type remote struct {
 	gen              uint64 // frames applied
 	clip             *string
 
-	cellW, cellH int
-	nextID       uint32
-	selected     map[uint32]func(bool)
-	selection    map[uint32]func(string, bool)
-	link         struct {
+	// grid is the terminal as the daemon sends it, at the active
+	// client's size; the UI's screen shows a view of it (view.go).
+	grid           *screen.Screen
+	gridCW, gridCH int
+	v              view
+	vs             viewSize
+	nextID         uint32
+	selected       map[uint32]func(bool)
+	selection      map[uint32]func(string, bool)
+	link           struct {
 		key   linkKey
 		id    uint32
 		asked bool // id asked for key, not answered yet
@@ -75,7 +80,7 @@ type linkKey struct {
 // dialRemote greets the daemon on conn: both send Hello, and a daemon
 // of another build is refused.
 func dialRemote(conn net.Conn, version string, wake func()) (*remote, error) {
-	r := &remote{conn: conn, wake: wake,
+	r := &remote{conn: conn, wake: wake, grid: screen.New(1, 1),
 		selected: map[uint32]func(bool){}, selection: map[uint32]func(string, bool){}}
 	r.in.bitmaps = map[uint64]*screen.Bitmap{}
 	if err := wire.Write(conn, &wire.Hello{Protocol: wire.Protocol, Version: version}); err != nil {
@@ -172,14 +177,13 @@ func (r *remote) Sync(s *screen.Screen) (bool, error) {
 	if clip != nil {
 		r.clip = clip
 	}
-	changed := false
 	for _, f := range frames {
-		if err := wire.Apply(s, f, bitmaps); err != nil {
+		if err := wire.Apply(r.grid, f, bitmaps); err != nil {
 			r.conn.Close()
-			return changed, err
+			return false, err
 		}
-		changed = true
 		r.gen++
+		r.gridCW, r.gridCH = f.CellW, f.CellH
 		r.mouseTracking, r.wheelSendsArrows = f.MouseTracking, f.WheelSendsArrows
 		r.hasSelection, r.autoscroll = f.HasSelection, f.Autoscroll
 		r.passwordInput = f.PasswordInput
@@ -189,12 +193,13 @@ func (r *remote) Sync(s *screen.Screen) (bool, error) {
 		r.bell = r.bell || f.Bell
 		r.attention = r.attention || f.Attention
 		if f.HasImages {
-			r.dropBitmaps(s)
+			r.dropBitmaps(r.grid)
 		}
 	}
 	if len(frames) > 0 {
 		r.send(&wire.Ack{})
 	}
+	changed := r.v.update(s, r.grid, r.vs, r.gridCW, r.gridCH)
 	for _, m := range replies {
 		r.answer(m)
 	}
@@ -280,16 +285,26 @@ func (r *remote) TakeClipboard() (string, bool) {
 
 func (r *remote) PasswordInput() bool { return r.passwordInput }
 
+// Resize sends the client's size, which the terminal takes if this
+// client is active, and shows the grid at the new size at once (the
+// next Sync), whether or not a frame follows.
 func (r *remote) Resize(cols, rows, cellW, cellH int) error {
-	r.cellW, r.cellH = max(cellW, 1), max(cellH, 1)
+	r.vs = viewSize{cols, rows, cellW, cellH}
 	r.send(&wire.Size{Cols: cols, Rows: rows, CellW: cellW, CellH: cellH})
+	r.in.Lock()
+	wake := !r.in.fed
+	r.in.fed = true
+	r.in.Unlock()
+	if wake {
+		r.wake()
+	}
 	return nil
 }
 
-// pos turns a pixel position of this client into cells.
+// pos turns a pixel position of this client into cells of the grid.
 func (r *remote) pos(x, y float64, g vt.Geometry) wire.Pos {
 	cw, ch := max(g.CellW, 1), max(g.CellH, 1)
-	return wire.Pos{X: x / float64(cw), Y: y / float64(ch)}
+	return wire.Pos{X: x / float64(cw), Y: y/float64(ch) + float64(r.v.off)}
 }
 
 func (r *remote) Key(e vt.KeyEvent) bool {
@@ -364,14 +379,28 @@ func (r *remote) SelectionText(done func(string, bool)) {
 }
 
 func (r *remote) LinkAt(_ *screen.Screen, col, row int, opt vt.LinkOptions, done func(link.Link, bool)) {
+	row = r.v.gridRow(row)
 	key := linkKey{col, row, opt, r.gen}
 	if (r.link.asked || r.link.known) && r.link.key == key {
 		if r.link.known {
-			done(r.link.l, r.link.ok)
+			done(r.viewLink(r.link.l), r.link.ok)
 		}
 		return // asked already
 	}
 	r.link.key, r.link.known, r.link.asked = key, false, true
 	r.link.id = r.id()
 	r.send(&wire.LinkAt{ID: r.link.id, Col: col, Row: row, URL: opt.URL, OSC8: opt.OSC8})
+}
+
+// viewLink moves a link's spans from grid rows to the rows shown,
+// leaving out those not shown.
+func (r *remote) viewLink(l link.Link) link.Link {
+	out := link.Link{URL: l.URL}
+	for _, sp := range l.Spans {
+		sp.Row -= r.v.off
+		if sp.Row >= 0 && sp.Row < r.vs.rows || r.vs.rows < 1 {
+			out.Spans = append(out.Spans, sp)
+		}
+	}
+	return out
 }
