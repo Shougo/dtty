@@ -14,14 +14,14 @@ jobs:
     runs-on: ubuntu-24.04
     container: archlinux:latest
     steps:
-      # xz: the Zig tarball; zstd: the cache archives. libxkbcommon
-      # (with xkeyboard-config) and libx11's Compose tables: the VT
-      # front end's keyboard and its tests.
+      # xz: the Zig tarball; zstd: the cache archives. The VT front end
+      # (dtty-kms): libinput, libseat (in seatd), libxkbcommon with
+      # xkeyboard-config, and libx11's Compose tables for its tests.
       - name: Install packages
         run: |
           pacman -Syu --noconfirm --needed \
             git go gcc pkgconf sdl3 freetype2 fontconfig tar xz zstd \
-            libxkbcommon xkeyboard-config libx11 \
+            libinput seatd libxkbcommon xkeyboard-config libx11 \
             ttf-dejavu otf-ipafont xorg-fonts-type1
 
       - uses: actions/checkout@v5
