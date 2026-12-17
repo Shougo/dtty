@@ -119,13 +119,12 @@ func (u *UI) Geometry() vt.Geometry {
 // for them and Shift is not held (Shift selects text anyway, as in
 // xterm and Ghostty).
 func (u *UI) reporting(m vt.Mods) bool {
-	return m&vt.ModShift == 0 && u.term.MouseTracking()
+	return m&vt.ModShift == 0 && u.t.MouseTracking()
 }
 
 func (u *UI) sendMouse(e vt.MouseEvent) {
-	b, err := u.term.EncodeMouse(e, u.Geometry())
-	if err == nil {
-		u.send(b)
+	if u.t.Mouse(e, u.Geometry()) {
+		u.inputAt = time.Now()
 	}
 }
 
@@ -164,14 +163,14 @@ func (u *UI) MouseDown(e Mouse) bool {
 		// cell before the release (a drag selects).
 		u.mouse.inside = true
 		u.RefreshLink()
-		hadSelection := u.term.HasSelection()
+		hadSelection := u.t.HasSelection()
 		u.mouse.pressCol, u.mouse.pressRow, _ = u.gridCell(x, y)
 		u.mouse.selecting = true
 		u.mouse.rect = m&vt.ModCtrl != 0 && m&vt.ModAlt != 0
-		if err := u.term.SelectPress(x, y, e.Time, u.Geometry()); err != nil {
+		if err := u.t.SelectPress(x, y, e.Time, u.Geometry()); err != nil {
 			fmt.Fprintln(os.Stderr, "dtty: select:", err)
 		}
-		u.mouse.linkClick = u.mouse.onLink && !hadSelection && !u.term.HasSelection()
+		u.mouse.linkClick = u.mouse.onLink && !hadSelection && !u.t.HasSelection()
 		u.TerminalChanged()
 		return true
 	case vt.MouseMiddle:
@@ -197,28 +196,33 @@ func (u *UI) MouseUp(e Mouse) bool {
 	if btn != vt.MouseLeft || !u.mouse.selecting {
 		return false
 	}
-	click := u.mouse.linkClick
-	if selected := u.endSelection(x, u.edgeY(y)); click && !selected && u.mouse.onLink {
-		u.openLink(u.mouse.link.URL)
-	}
+	click, url := u.mouse.linkClick && u.mouse.onLink, u.mouse.link.URL
+	u.endSelection(x, u.edgeY(y), func(selected bool) {
+		if click && !selected {
+			u.openLink(url)
+		}
+	})
 	return true
 }
 
-// endSelection ends a selection gesture at (x, y), copies what it
-// selected and reports whether it selected something.
-func (u *UI) endSelection(x, y float64) bool {
+// endSelection ends a selection gesture at (x, y) and copies what it
+// selected. then, if not nil, learns whether it selected something.
+func (u *UI) endSelection(x, y float64, then func(selected bool)) {
 	u.mouse.selecting = false
 	u.mouse.linkClick = false
 	u.mouse.autoscrollAt = time.Time{}
-	selected, err := u.term.SelectRelease(x, y, u.Geometry())
+	err := u.t.SelectRelease(x, y, u.Geometry(), func(selected bool) {
+		if selected {
+			u.copyOnSelect()
+		}
+		if then != nil {
+			then(selected)
+		}
+	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty: select:", err)
 	}
-	if selected {
-		u.copyOnSelect()
-	}
 	u.TerminalChanged()
-	return selected
 }
 
 // edgeY moves a pointer within half a row of the top or bottom edge of
@@ -270,7 +274,7 @@ func (u *UI) MouseLeft() bool {
 		y = float64(u.pixH) + 1
 	}
 	u.mouse.y = y
-	if err := u.term.SelectDrag(u.mouse.x, y, u.mouse.rect, u.Geometry()); err != nil {
+	if err := u.t.SelectDrag(u.mouse.x, y, u.mouse.rect, u.Geometry()); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty: select:", err)
 	}
 	u.updateAutoscroll()
@@ -300,14 +304,14 @@ func (u *UI) MouseMotion(e Mouse) bool {
 	if u.mouse.selecting && !e.LeftHeld {
 		// The release happened where dtty did not see it (over another
 		// window): end the selection now.
-		u.endSelection(x, y)
+		u.endSelection(x, y, nil)
 		return true
 	}
 	if u.mouse.selecting {
 		u.mouse.rawY = y
 		y = u.edgeY(y)
 		u.mouse.y = y
-		if err := u.term.SelectDrag(x, y, u.mouse.rect, u.Geometry()); err != nil {
+		if err := u.t.SelectDrag(x, y, u.mouse.rect, u.Geometry()); err != nil {
 			fmt.Fprintln(os.Stderr, "dtty: select:", err)
 		}
 		u.updateAutoscroll()
@@ -326,7 +330,7 @@ func (u *UI) MouseMotion(e Mouse) bool {
 // updateAutoscroll starts or stops scrolling while a selection is
 // dragged past the top or bottom of the grid.
 func (u *UI) updateAutoscroll() {
-	if u.term.Autoscroll() == 0 {
+	if u.t.Autoscroll() == 0 {
 		u.mouse.autoscrollAt = time.Time{}
 		return
 	}
@@ -341,7 +345,7 @@ func (u *UI) autoscroll() {
 		u.mouse.autoscrollAt = time.Time{}
 		return
 	}
-	if err := u.term.AutoscrollTick(u.mouse.x, u.mouse.y, u.mouse.rect, u.Geometry(), u.autoscrollRows()); err != nil {
+	if err := u.t.AutoscrollTick(u.mouse.x, u.mouse.y, u.mouse.rect, u.Geometry(), u.autoscrollRows()); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty: select:", err)
 	}
 	u.mouse.autoscrollAt = time.Time{}
@@ -369,8 +373,8 @@ func (u *UI) MouseWheel(e Wheel) bool {
 		if notches == 0 {
 			return false
 		}
-		u.term.Scroll(-notches * wheelRows)
-		if err := u.term.SelectDrag(u.mouse.x, u.mouse.y, u.mouse.rect, u.Geometry()); err != nil {
+		u.t.Scroll(-notches * wheelRows)
+		if err := u.t.SelectDrag(u.mouse.x, u.mouse.y, u.mouse.rect, u.Geometry()); err != nil {
 			fmt.Fprintln(os.Stderr, "dtty: select:", err)
 		}
 		u.TerminalChanged()
@@ -395,11 +399,10 @@ func (u *UI) MouseWheel(e Wheel) bool {
 	if notches == 0 {
 		return false
 	}
-	if m&vt.ModShift == 0 && u.term.WheelSendsArrows() {
+	if m&vt.ModShift == 0 && u.t.WheelSendsArrows() {
 		// Wheel up (positive) moves up.
-		if b, err := u.term.EncodeArrows(-notches * wheelRows); err == nil {
-			u.term.ScrollToBottom()
-			u.send(b)
+		if u.t.Arrows(-notches * wheelRows) {
+			u.inputAt = time.Now()
 		}
 		return false
 	}
@@ -421,21 +424,18 @@ func (u *UI) copyOnSelect() {
 // copySelection copies the selected text to the primary selection and/or
 // the clipboard. A copy to the clipboard shows a toast; one to the
 // primary selection alone (which every drag makes) does not.
-func (u *UI) copySelection(primary, clipboard bool) bool {
-	text, ok, err := u.term.SelectionText()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "dtty: copy:", err)
-	}
-	if !ok || text == "" {
-		return false
-	}
-	if primary {
-		u.p.SetClipboard(text, true)
-	}
-	if clipboard && u.p.SetClipboard(text, false) {
-		u.showToast(toastText)
-	}
-	return true
+func (u *UI) copySelection(primary, clipboard bool) {
+	u.t.SelectionText(func(text string, ok bool) {
+		if !ok || text == "" {
+			return
+		}
+		if primary {
+			u.p.SetClipboard(text, true)
+		}
+		if clipboard && u.p.SetClipboard(text, false) {
+			u.showToast(toastText)
+		}
+	})
 }
 
 // showToast shows a message over the window for toastTime.
@@ -448,10 +448,10 @@ func (u *UI) showToast(text string) {
 // clearSelection removes the selection when the user types, as Ghostty
 // does.
 func (u *UI) clearSelection() {
-	if u.mouse.selecting || !u.term.HasSelection() {
+	if u.mouse.selecting || !u.t.HasSelection() {
 		return
 	}
-	u.term.ClearSelection()
+	u.t.ClearSelection()
 }
 
 // updatePointer shows the hand over a link, the I-beam over the grid,
@@ -461,7 +461,7 @@ func (u *UI) updatePointer() {
 	switch {
 	case u.mouse.onLink:
 		kind = PointerLink
-	case u.term.MouseTracking():
+	case u.t.MouseTracking():
 		kind = PointerArrow
 	}
 	if u.mouse.pointerSet && kind == u.mouse.pointer {

@@ -137,11 +137,11 @@ type Platform interface {
 // is owned by the platform's main thread; the terminal is guarded by the
 // session's lock (see session.Session).
 type UI struct {
-	opt  Options
-	p    Platform
-	sess *session.Session
-	term *vt.Terminal
-	scr  *screen.Screen
+	opt Options
+	p   Platform
+	// t is the program and its terminal.
+	t   Terminal
+	scr *screen.Screen
 	// env is the environment for programs dtty starts (links).
 	env []string
 
@@ -239,7 +239,7 @@ func New(opt Options, h Hooks) (*UI, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.sess, u.term = sess, sess.Term()
+	u.t = newLocal(sess)
 	u.scr = screen.New(opt.Cols, opt.Rows)
 	if opt.CursorText != nil {
 		u.scr.CursorText, u.scr.HasCursorText = *opt.CursorText, true
@@ -250,11 +250,11 @@ func New(opt Options, h Hooks) (*UI, error) {
 // Close ends the program and the terminal, reports the stats and
 // releases the session's lock.
 func (u *UI) Close() {
-	u.sess.Close()
+	u.t.Close()
 	if u.stats != nil {
 		u.stats.report(u.opt.Stats)
 	}
-	u.sess.Unlock()
+	u.t.Unlock()
 }
 
 // Attach sets the platform. It must be called before anything that
@@ -318,7 +318,7 @@ func (u *UI) Resize(w, h int) {
 	u.pixW, u.pixH = w, h
 	cols := max(1, u.pixW/u.fonts.CellW)
 	rows := max(1, u.pixH/u.fonts.CellH)
-	if err := u.sess.Resize(cols, rows, u.fonts.CellW, u.fonts.CellH); err != nil {
+	if err := u.t.Resize(cols, rows, u.fonts.CellW, u.fonts.CellH); err != nil {
 		return
 	}
 	u.scr.MarkAllDirty()
@@ -454,9 +454,9 @@ func (u *UI) wait() (Event, bool) {
 // waitEvent waits for an event, for at most ms milliseconds (-1: no
 // limit). The reader can feed the terminal meanwhile.
 func (u *UI) waitEvent(ms int) (Event, bool) {
-	u.sess.Unlock()
+	u.t.Unlock()
 	ev, got := u.p.Wait(ms)
-	u.sess.Lock()
+	u.t.Lock()
 	return ev, got
 }
 
@@ -504,7 +504,7 @@ func (u *UI) watchPassword() {
 // checkPassword updates the padlock cursor from the pty's mode and
 // reports whether it changed.
 func (u *UI) checkPassword() bool {
-	on := u.sess.PasswordInput()
+	on := u.t.PasswordInput()
 	if on == u.scr.PasswordInput {
 		return false
 	}
@@ -543,8 +543,8 @@ func (u *UI) coalesce() (present, closed bool) {
 		return false, false
 	}
 	deadline := time.Now().Add(maxDelay)
-	u.sess.Unlock()
-	defer u.sess.Lock()
+	u.t.Unlock()
+	defer u.t.Lock()
 	for time.Now().Before(deadline) {
 		ev, got := u.p.Wait(quietMs)
 		if !got {
@@ -556,9 +556,9 @@ func (u *UI) coalesce() (present, closed bool) {
 			}
 			continue
 		}
-		u.sess.Lock()
+		u.t.Lock()
 		p, closed := u.drain(ev)
-		u.sess.Unlock()
+		u.t.Unlock()
 		if closed {
 			return present, true
 		}
@@ -598,7 +598,7 @@ func (u *UI) drain(ev Event) (present, closed bool) {
 // synced and painted by Present, and reports whether the program has
 // exited. It does not touch the terminal, so the lock need not be held.
 func (u *UI) takeOutput() (closed bool) {
-	fed, exited := u.sess.TakeOutput()
+	fed, exited := u.t.TakeOutput()
 	if fed && !u.gotOutput {
 		u.gotOutput = true
 		u.Mark("first program output")
@@ -626,7 +626,7 @@ func (u *UI) TerminalChanged() {
 	if u.stats != nil {
 		t = time.Now()
 	}
-	changed, err := u.term.Sync(u.scr)
+	changed, err := u.t.Sync(u.scr)
 	if u.stats != nil {
 		u.stats.sync.Since(t)
 	}
@@ -647,7 +647,7 @@ func (u *UI) TerminalChanged() {
 	u.updateTitle()
 	// A bell, or a program that started waiting for the user (OSC 7501
 	// blocked, done or error), asks the window manager for attention.
-	bell, attention := u.term.TakeBell(), u.term.TakeAttention()
+	bell, attention := u.t.TakeBell(), u.t.TakeAttention()
 	if (bell || attention) && !u.focused {
 		u.p.Attention()
 	}
@@ -663,15 +663,15 @@ func (u *UI) TerminalChanged() {
 // Holding the lock while painting and presenting made the reader wait
 // for 19 % of a bench run.
 func (u *UI) withoutTerm(f func()) {
-	u.sess.Unlock()
-	defer u.sess.Lock()
+	u.t.Unlock()
+	defer u.t.Lock()
 	f()
 }
 
 // updateTitle sets the window title if the program changed it or its
 // status records changed.
 func (u *UI) updateTitle() {
-	if title, ok := u.term.TakeTitle(); ok {
+	if title, ok := u.t.TakeTitle(); ok {
 		u.p.SetTitle(title)
 	}
 }
@@ -698,23 +698,13 @@ func (u *UI) Focus(focused bool) {
 		u.preedit = paint.Preedit{} // the input method resets on focus loss
 		u.pending = nil
 	}
-	if b, err := u.term.EncodeFocus(u.focused); err == nil {
-		u.send(b)
-	}
+	u.t.Focus(u.focused)
 	if u.focused {
 		// The user has seen what finished or failed.
-		u.term.StatusSeen()
+		u.t.StatusSeen()
 		u.updateTitle()
 	}
 	u.updateBlink()
-}
-
-// send writes input for the program to the pty.
-func (u *UI) send(b []byte) {
-	if len(b) > 0 {
-		u.inputAt = time.Now()
-		u.sess.Send(b)
-	}
 }
 
 // minFrameInterval is the shortest time between two animation frames
@@ -724,7 +714,7 @@ const minFrameInterval = 8 * time.Millisecond
 // animate moves animated images to their current frame and sets the
 // timer for the next one.
 func (u *UI) animate() {
-	next, ok := u.term.Animate(time.Since(u.traceStart))
+	next, ok := u.t.Animate(time.Since(u.traceStart))
 	if !ok {
 		u.animAt = time.Time{}
 		return

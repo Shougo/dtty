@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	ghostty "go.mitchellh.com/libghostty"
 
 	"github.com/Shougo/dtty/internal/paint"
@@ -72,7 +74,7 @@ func (u *UI) KeyDown(k KeyPress) bool {
 	}
 	// Typing in the window means the user has seen what finished or
 	// failed while it had the focus.
-	u.term.StatusSeen()
+	u.t.StatusSeen()
 	u.updateTitle()
 	u.suppressText = false
 	u.pending = nil
@@ -122,16 +124,16 @@ func (u *UI) KeyDown(k KeyPress) bool {
 // release events reports.
 func (u *UI) KeyUp(ev vt.KeyEvent) {
 	ev.Release = true
-	if b, err := u.term.EncodeKey(ev); err == nil {
-		u.send(b)
+	if u.t.Key(ev) {
+		u.inputAt = time.Now()
 	}
 }
 
 func (u *UI) sendKey(ev vt.KeyEvent) {
-	b, err := u.term.EncodeKey(ev)
-	if err != nil || len(b) == 0 {
+	if !u.t.Key(ev) {
 		return
 	}
+	u.inputAt = time.Now()
 	u.typed()
 	if !ev.Repeat && !modifierKey[ev.Key] {
 		// As Ghostty, only on a press: a repeat does not hide the
@@ -139,8 +141,6 @@ func (u *UI) sendKey(ev vt.KeyEvent) {
 		// by the Kitty keyboard protocol) does not hide it.
 		u.hidePointer()
 	}
-	u.term.ScrollToBottom()
-	u.send(b)
 	u.TerminalChanged()
 }
 
@@ -170,27 +170,27 @@ func (u *UI) Commit(text string) bool {
 		return false
 	}
 	// Text from the input method: sent as typed text.
+	if text != "" {
+		u.t.Text(text)
+		u.inputAt = time.Now()
+	}
 	u.typed()
 	u.hidePointer()
-	u.term.ScrollToBottom()
-	u.send([]byte(text))
 	u.TerminalChanged()
 	return wasComposing
 }
 
 // paste sends text to the program, bracketed if it asked for that.
 func (u *UI) paste(text string) {
-	b, err := u.term.EncodePaste([]byte(text))
-	if err != nil {
+	if !u.t.Paste(text) {
 		return
 	}
+	u.inputAt = time.Now()
 	u.typed()
-	u.term.ScrollToBottom()
-	u.send(b)
 	u.TerminalChanged()
 }
 
 func (u *UI) scrollBy(rows int) {
-	u.term.Scroll(rows)
+	u.t.Scroll(rows)
 	u.TerminalChanged()
 }

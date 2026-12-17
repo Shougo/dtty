@@ -465,7 +465,7 @@ session.
   drops bitmaps no placement uses (as `glview` does with textures).
   A 1920x1080 RGBA image is 8 MB: sent once, then free.
 - **Detach**: closing a client's window or `dtty-kms` exiting detaches
-  it; the program goes on. See 6, question 10.
+  it; the program goes on (decision 10).
 - **Program exit**: the daemon sends "exited" to every client, which
   exit, and the daemon exits and removes its socket.
 
@@ -506,11 +506,11 @@ session.
 
 | | Standalone (today) | `-session NAME` |
 | --- | --- | --- |
-| Closing the window | ends the program | detaches (question 10) |
+| Closing the window | ends the program | detaches (decision 10) |
 | Startup | as now | plus about one connect, or one daemon start [assumed: a few ms] |
 | Input latency | as now | plus two Unix-socket hops [assumed: tens of µs]; to be measured with `latency.sh` |
 | Throughput (`cat`) | as now | plus encoding, about 0.4 ms per full screen |
-| Clipboard | per front end | per front end; question 11 for a shared register |
+| Clipboard | per front end | per front end, and the daemon keeps the last copy for the VT (decision 11) |
 
 ## 5. Work items
 
@@ -519,8 +519,8 @@ Stage 0 (no change in behaviour):
 - [x] Add `internal/session` (pty, feed, terminal, `termMu`, wake callback, exit, password poll)
 - [x] Add `internal/ui` with platform-neutral events and the `Platform` interface
 - [x] Move key, mouse, selection, link, blink, toast and timer logic from `gui` to `ui`
-- [ ] Define the `Session` interface that `ui` uses; input as events
-  (`ui` still calls `session.Session` and `vt.Terminal` directly)
+- [x] Define the `Session` interface that `ui` uses; input as events
+  (done in stage 2, step 1: `ui.Terminal`)
 - [x] `gui` becomes SDL + GL + IME + clipboard only
 - [x] Keep the GL drawing free of SDL, for a later GBM output (`internal/glview`)
 - [x] Tests: `ui` with a fake platform; bench numbers unchanged
@@ -550,7 +550,7 @@ Stage 1 (done in the code; not yet run on a real VT):
 Stage 2 (designed in 4.5 to 4.12; in this order, each step usable on
 its own):
 
-- [ ] Step 1: `Session` interface in `ui` and the `local` implementation; bench and latency unchanged
+- [x] Step 1: `Session` interface in `ui` (named `ui.Terminal`) and the `local` implementation; throughput unchanged (20 MB `cat` under Xvfb, 20 runs each, median 47.7 MiB/s for both); input latency not measured (no change on that path but an interface call)
 - [ ] Step 2: wire codec (messages of 4.5, 4.8) with round-trip property tests
 - [ ] Step 3: daemon (`-daemon NAME`): terminal, coalescing, per-client dirty rows, one frame in flight, snapshot, images by id
 - [ ] Step 4: `remote` implementation; `-session NAME` in `dtty` and `dtty-kms`; start on demand, lock, stale sockets, `-sessions`
@@ -573,11 +573,11 @@ Decided on 2026-12-17:
 | 7 | Viewport and selection | shared by all clients at first; a per-client viewport if sharing gets in the way |
 | 8 | Daemon unit | one process per session, started on demand, exits with its program |
 
-Open for stage 2 (2026-12-18):
+Decided on 2026-12-18 (the recommended options):
 
-| # | Question | Options | Recommended | Needed before |
-| --- | --- | --- | --- | --- |
-| 9 | Wire format | hand-written binary / gob | hand-written binary (4.8); decided as a small, reversible choice unless the user objects | step 2 |
-| 10 | Closing a client's window with `-session` | detach (the program goes on) / end the session | detach: that is what a shared session is for; `exit` in the shell ends it | step 4 |
-| 11 | Clipboard between clients | per front end (as decided in 5) / the daemon also keeps the last copy, which the VT pastes from | the daemon keeps it: copy in ntw, paste on the VT | step 4 (later is fine) |
-| 12 | Sessions and logout of ntw | follow logind (`KillUserProcesses`) / start the daemon in a `systemd-run --user` scope so it survives | follow logind at first | step 4 (later is fine) |
+| # | Question | Decision |
+| --- | --- | --- |
+| 9 | Wire format | hand-written binary (4.8) |
+| 10 | Closing a client's window with `-session` | detaches; the program goes on, `exit` in the shell ends it |
+| 11 | Clipboard between clients | the daemon also keeps the last copy; the VT pastes from it (copy in ntw, paste on the VT) |
+| 12 | Sessions and logout of ntw | follow logind (`KillUserProcesses`); a `systemd-run --user` scope can come later |

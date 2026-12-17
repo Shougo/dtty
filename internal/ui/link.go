@@ -35,7 +35,7 @@ func (u *UI) linksOn(m vt.Mods) bool {
 		return false
 	}
 	need := o.Mods
-	if u.term.MouseTracking() {
+	if u.t.MouseTracking() {
 		need |= vt.ModShift
 	}
 	return m&linkMods&need == need
@@ -51,7 +51,9 @@ func (u *UI) findLink() bool {
 		(!u.mouse.selecting || u.mouse.linkClick) &&
 		u.linksOn(u.p.Mods()) {
 		if col, row, in := u.gridCell(u.mouse.x, u.mouse.y); in {
-			l, ok = u.term.LinkAt(u.scr, col, row, vt.LinkOptions{URL: u.opt.Link.URL, OSC8: u.opt.Link.OSC8})
+			u.t.LinkAt(u.scr, col, row, vt.LinkOptions{URL: u.opt.Link.URL, OSC8: u.opt.Link.OSC8}, func(found link.Link, has bool) {
+				l, ok = found, has
+			})
 		}
 	}
 	u.mouse.link, u.mouse.onLink = l, ok
