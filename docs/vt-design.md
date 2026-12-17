@@ -1,0 +1,388 @@
+# dtty on the Linux VT: design
+
+Status: draft, no code yet. Written 2026-12-17 against `main` at
+ad13472.
+
+Goal: run dtty on a Linux virtual console (`/dev/ttyN`, no X11 or
+Wayland), drawing with KMS, and later let "dtty on ntw" and "dtty on
+the VT" show the same session.
+
+- **Stage 0** splits the program and terminal part of `internal/gui`
+  from SDL, so that a second front end can use it.
+- **Stage 1** adds a KMS front end: dumb buffers, CPU drawing, libseat,
+  libinput and xkbcommon. It is useful on its own.
+- **Stage 2** (outline only) moves the terminal into a daemon that both
+  front ends attach to.
+
+Each statement is marked **[checked]** (read in source or measured),
+**[assumed]** (inferred, not checked) or **[open]** (not known yet).
+
+## 1. What dtty has now
+
+```
+pty (internal/pty)
+  -> feed (reader goroutine + parser goroutine)
+  -> vt.Terminal (libghostty-vt; keys -> bytes in vt/input.go)
+  -> screen.Screen (cells with resolved colors, cursor, dirty rows;
+                    no libghostty, no GUI)
+  -> paint (Painter: FillRect / DrawGlyph / DrawImage)
+  -> glr (OpenGL 3.3)            paint.ImagePainter (image.RGBA, tests)
+```
+
+| Fact | Where | |
+| --- | --- | --- |
+| `gui.App` owns SDL, GL, the pty, the program, `termMu` and the terminal | `internal/gui/gui.go` | [checked] |
+| The reader wakes the main thread with an SDL event (`wake()`) | `gui.go` `readOutput` | [checked] |
+| Timers (blink, password poll, autoscroll, animation, toast, refresh) live in `App` and run from the SDL wait timeout | `gui.go` `timers` | [checked] |
+| The GL front end paints dirty rows into a screen texture and draws images, cursor, preedit and toast over it at present time | `internal/gui/render.go` | [checked] |
+| Selection and the viewport (scroll position) are kept inside libghostty's `Terminal`, one of each | `internal/vt/select.go`, `vt.go` `Scroll` | [checked] |
+| `font` uses fontconfig and FreeType only; no GUI dependency | `internal/font` | [checked] |
+| Release binaries link libghostty-vt and SDL3 statically; FreeType and fontconfig dynamically | `.github/workflows/release.yml` | [checked] |
+
+## 2. Reference implementations
+
+| Project | What it does | What dtty takes from it |
+| --- | --- | --- |
+| felis-tty (Rust, about 1,500 lines, ad07b9f) | felis client on a VT: libseat (logind or seatd), libinput + xkbcommon, wgpu offscreen, copied to two XRGB8888 dumb buffers, page flip on vblank, software arrow pointer, `XF86Switch_VT_n` -> `libseat_switch_session` | The seat handling, the modeset-after-enable rule, the VT switch keys. Not the Vulkan renderer: its README says it is "unsuitable for early boot or rescue shells" |
+| felis (e7318f6) | Daemon holds the PTY, parser, grid, scrollback and images; clients draw. Row codec per row, "active client owns the size", other clients letterbox; selection is client side | Stage 2 boundary and size policy |
+| vtium (Rust, kmscon fork, 32a8516) | Runs as root, replaces getty; does `VT_SETMODE`/`KDSETMODE` itself in "direct mode", or uses libseat in "seat mode" | Its notes on getty replacement; not its own glyph renderer (looked worse than FreeType with Courier 10 Pitch, compared by the author) |
+| kmscon | Pango + FreeType on KMS | The current rescue console (tty5); dtty does not replace it |
+
+## 3. Stage 1 decisions
+
+### 3.1 How dtty starts
+
+| Option | Root | Needs | Pros | Cons |
+| --- | --- | --- | --- | --- |
+| **(a) run by hand after a getty login** (`dtty-kms`, see 3.8) | no | an active logind session on the seat (a getty login is one), or seatd | Nothing to install system-wide; quitting returns to the getty shell; the rescue console stays as it is | One extra command after login |
+| (b) systemd unit in place of getty, as the user, with `PAMName=login` | no (unit as root) | a unit per VT, autologin | No getty step | Autologin on a VT; a broken dtty leaves that VT empty |
+| (c) run as root and start `/bin/login` (vtium) | yes | | A real getty replacement | A root process that parses fonts and images; most work |
+
+Recommendation: (a). (b) can be added later without changing dtty
+itself, since it is only a unit file. (c) is out of scope.
+
+[checked] logind tracks the D-Bus name of the session controller; when
+it goes away (exit or crash, `kill -9` included) logind drops the
+controller and restores the VT (`session_drop_controller` ->
+`session_restore_vt`, systemd `src/login/logind-session.c`). seatd does
+the same on client removal (`seat_remove_client` -> `vt_close`). So a
+crashed `dtty-kms` gives the text console back.
+
+### 3.2 Seat and VT
+
+- Use **libseat** through cgo (`libseat_open_seat`, `open_device`,
+  `close_device`, `dispatch`, `get_fd`, `switch_session`,
+  `disable_seat`). It covers logind and seatd. [checked: felis-tty and
+  vtium both use it]
+- dtty does not call `VT_SETMODE` or `KDSETMODE` itself: logind sets
+  `K_OFF`, `KD_GRAPHICS` and `VT_PROCESS` when the controller takes the
+  session (`session_prepare_vt`); seatd does the same
+  (`terminal_set_keyboard`, `terminal_set_graphics`). [checked]
+- Because the keyboard is `K_OFF`, the kernel no longer switches VTs on
+  Ctrl+Alt+Fn. dtty maps the keysyms `XF86Switch_VT_1`..`12` (which the
+  default xkb keymap puts on Ctrl+Alt+F1..F12) to
+  `libseat_switch_session`. [checked: felis-tty `keyboard.rs`]
+- **Disable** (VT switched away, suspend): acknowledge with
+  `libseat_disable_seat` at once, mark the display inactive, stop
+  presenting, suspend libinput (`libinput_suspend`). The terminal keeps
+  running and parsing.
+- **Enable**: resume libinput, set the CRTC again (another client may
+  have changed it; felis-tty's `needs_modeset`), repaint everything.
+- DRM master: logind and seatd drop and give back master around
+  disable/enable; dtty does not call `DRM_IOCTL_SET_MASTER` itself.
+  [assumed: true for logind's `TakeDevice`; check with seatd]
+- dtty refuses to start when the seat cannot be taken (for example run
+  from inside ntw), with a message that says so, instead of waiting.
+
+### 3.3 Drawing
+
+| | **A. Dumb buffers + CPU** | B. GBM + EGL + glr |
+| --- | --- | --- |
+| Libraries at run time | none beyond the kernel (DRM ioctls) | Mesa: libgbm, libEGL, a DRI driver |
+| Without a GPU (simpledrm, virtio-gpu) | works on any KMS driver | needs Mesa's kms_swrast/llvmpipe through GBM [assumed] |
+| Startup | no GL init | eglInitialize was 17 ms of dtty's startup under SDL (2026-12-11 measurement) |
+| Rescue use | survives a broken Mesa | breaks with Mesa |
+| Code reuse | `paint` as is; a new CPU painter (ImagePainter grown up) | `glr` as is, plus GBM/EGL setup and page flip |
+| Speed of a full repaint, 1920x1080 | see below: about 4 ms | GPU, below 1 ms [assumed] |
+| Scaling of images | nearest neighbour on the CPU (as ImagePainter) | GPU |
+
+Measured [checked], 1920x1080, grid 213x60 (monospace 11 pt at 96 dpi,
+9x18 cells), random printable ASCII in random colors, cloud Xeon at
+2.3 GHz, one core:
+
+| Work | Time |
+| --- | --- |
+| Paint every row with `paint.ImagePainter` (`SetRGBA` per pixel) | 14.7 ms |
+| Paint every row with a direct `[]uint32` XRGB8888 painter (about 60 lines) | 4.2 ms |
+| Paint one row with the same painter | 0.07 ms |
+| Copy a whole 8 MB frame in system memory | 0.74 ms (11 GB/s) |
+
+[open] Writes into a mapped dumb buffer go to write-combined memory on
+most drivers and may be slower than the copy above; reading it back is
+very slow [assumed], so dtty never reads from it.
+
+Recommendation: **A**. A typed line repaints one or two rows (well
+under 1 ms); a full scroll at 1080p costs about 4 ms of painting plus
+the copy, inside the existing frame coalescing. At 4K the full repaint
+is about four times as much [assumed], still within one 60 Hz frame.
+
+Design of A:
+
+1. A **shadow canvas** in system memory, XRGB8888 `[]uint32`, the size
+   of the mode. It plays the role of the GL screen texture: dirty rows
+   (`screen.TakeDirty`) are painted into it, nothing else is.
+2. A CPU painter for `paint.Painter` with a **clip rectangle**. A dirty
+   row is painted as the GL front end layers a frame, but clipped to the
+   row: default background, images below the background, the row's
+   backgrounds (`skipDefault`), images below the text, the text, images
+   above the text. When `screen.ImageGen` changes, the rows the old and
+   new images cover are marked dirty.
+3. **Two dumb buffers** with page flip (felis-tty). Each frame copies
+   into the back buffer the union of the damage of this frame and the
+   previous one (the back buffer is one frame old), then draws the
+   overlays on it: cursor, toast, mouse pointer. Overlay rectangles are
+   added to the damage of the next two frames, since the shadow does not
+   hold them.
+4. At most one flip in flight; the DRM page-flip event ends it. Output
+   that arrives meanwhile is painted into the shadow and goes out with
+   the next flip.
+5. `DRM_IOCTL_MODE_DIRTYFB` after each frame for drivers that need it
+   (virtio-gpu, udl). [assumed: needed only there; harmless elsewhere]
+6. DRM is done with plain ioctls from Go (`syscall`), no libdrm: the
+   calls needed are resources, connector, encoder, CRTC, create/map/
+   destroy dumb, add/remove FB, set CRTC, page flip, read events. About
+   300 lines [assumed]. vtium does its own ioctls too.
+7. Output: the first connected connector, its preferred mode (as
+   felis-tty). A flag picks a connector by name (`HDMI-A-1`). Other
+   outputs are left alone. Hotplug is not handled in stage 1.
+8. DPI comes from the connector's physical size (`mmWidth`), so the
+   `[font]` size in points means the same physical size as under ntw;
+   96 when the size is unknown or absurd. A config key can override it.
+
+### 3.4 Input
+
+- **libinput** (cgo, `libinput_udev_create_context` with libseat's
+  `open_restricted`/`close_restricted`, as felis-tty's
+  `InputInterface`) for keyboards and pointers.
+- **xkbcommon** (cgo) for the keymap: text (`xkb_state_key_get_utf8`),
+  the unshifted character, modifiers, and Compose (`xkb_compose`).
+  Layout from a new `[kms]` table (`xkb_layout`, `xkb_variant`,
+  `xkb_options`), else xkbcommon's defaults (`XKB_DEFAULT_*`).
+- evdev keycode -> `vt.Key` (W3C physical key) in a table like
+  `gui/keys.go`, then `vt.KeyEvent` and the existing `EncodeKey`.
+- **Key repeat** is done by dtty: libinput reports no repeats. Delay
+  and rate from `[kms]` (defaults 600 ms and 25 Hz, as xkb's). The
+  repeat timer joins the other timers.
+- **Pointer**: relative motion accumulates into a position clamped to
+  the mode; absolute events (VMs, tablets) are scaled. Buttons and axis
+  events feed the same selection, mouse reporting and wheel code as the
+  GUI. The pointer is drawn by software as an overlay (3.3, step 3): an
+  arrow, an I-beam over text, a hand over a link, made of rectangles
+  like the padlock cursor. "Hide while typing" works as in the GUI. A
+  hardware cursor plane is a later optimisation.
+- **IME**: none. There is no Fcitx or IBus without a display server.
+  [assumed] Japanese input still works inside Neovim with an in-editor
+  input method (skkeleton), which needs no IME.
+- Focus is always "focused" while the seat is enabled.
+
+### 3.5 What changes meaning on a VT
+
+| Feature | GUI | VT, stage 1 |
+| --- | --- | --- |
+| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select and OSC 52 store into it; middle click and Shift+Insert paste from it. Lost on exit |
+| Title, OSC 7501 status in the title | window title | not shown |
+| Bell, attention | `SDL_FlashWindow` | nothing (no visual effects) |
+| Open link | runs `link.command` (xdg-open) | off by default; works if the user sets a command |
+| Toast ("Copied") | overlay | same overlay |
+| Resize | window size | fixed to the mode |
+| Fonts | DPI from SDL | DPI from the connector |
+
+### 3.6 Splitting `gui` (stage 0)
+
+Today `gui.App` mixes three things:
+
+| Part | Fields and functions now | New place |
+| --- | --- | --- |
+| Program and terminal | `cmd`, `master`, `exited`, `termMu`, `closed`, `outputPending`, `term`, `startProgram`, `readOutput`, `stopProgram`, `checkPassword`, `send` | `internal/session` |
+| Front-end logic that is not SDL | key -> `vt.KeyEvent` handling, selection gestures, autoscroll, mouse reporting, wheel, links, blink, toast, password cursor, frame coalescing rules, timers | `internal/ui` |
+| SDL and GL | window, events, IME, clipboard, `render.go` | `internal/gui` |
+
+```
+            +-----------------+
+            | internal/session|  pty, feed, vt.Terminal, termMu,
+            |                 |  wake callback, exit, password poll
+            +--------+--------+
+                     | Session interface (the stage 2 seam)
+            +--------+--------+
+            |   internal/ui   |  input -> terminal, screen.Screen,
+            |                 |  timers, overlays; no SDL, no DRM
+            +---+---------+---+
+                |         |  Platform interface
+        +-------+--+   +--+--------+
+        | gui (SDL)|   | kms (DRM) |
+        +----------+   +-----------+
+```
+
+- `session.Session` replaces the SDL wake event with a `Wake func()`
+  given by the front end (an SDL user event; an eventfd for KMS).
+- `ui` receives platform-neutral events (key, text, button, motion,
+  wheel, focus, resize in pixels) and calls a `Platform` interface for
+  what only the front end can do: clipboard get/set, title, attention,
+  pointer shape and visibility, open URL, present.
+- `ui` talks to the terminal only through a `Session` interface. In
+  stages 0 and 1 it is the in-process session; in stage 2 a client
+  implements it over a socket. Input crosses it as events
+  (`vt.KeyEvent`, mouse events in cells and pixels, paste text), not as
+  bytes, because encoding depends on modes that the terminal holds.
+- Stage 0 is a refactor with no change in behaviour; the existing tests
+  and the bench must give the same results before stage 1 starts.
+
+### 3.7 The KMS main loop
+
+One goroutine (locked to its thread, as libinput and libseat are not
+thread-safe [assumed]) waits with `poll(2)` on: the libseat fd, the
+libinput fd, the DRM fd (page-flip events), an eventfd written by the
+session's `Wake`, with the timeout of the next timer. `termMu` is
+released while it waits, as `waitEvent` does now. This is the same
+shape as the SDL loop, so `ui`'s coalescing rules (`quietMs`,
+`maxDelay`, `inputEcho`) apply unchanged.
+
+### 3.8 Binary and build
+
+| Option | GUI binary's dependencies | Pros | Cons |
+| --- | --- | --- | --- |
+| **One more binary `dtty-kms`** (`cmd/dtty-kms`), same packages | unchanged | GUI users need no libseat or libinput; the KMS binary links no SDL or GL (smaller, fewer things to break in rescue) | Two binaries in the release archive |
+| `dtty -kms` in the one binary | + libseat, libinput, libudev | One binary | A release binary that does not start where libseat is missing (Ubuntu desktops do not install libseat1 by default [assumed]) |
+| One binary, libseat/libinput loaded with `dlopen` | unchanged | One binary, no new link dependency | More cgo code, errors only at run time |
+
+Recommendation: `dtty-kms`. Both read the same `config.toml`; `[kms]`
+holds what only the VT needs.
+
+CI and release: install libseat, libinput and xkbcommon development
+packages; build both binaries. libinput, libseat, libudev and
+xkbcommon are linked dynamically [assumed: static libinput is not
+practical].
+
+### 3.9 Tests
+
+| Without KMS (CI) | On a real VT (by eye) |
+| --- | --- |
+| CPU painter vs `paint.ImagePainter`: same pixels for the existing paint test screens | Starts from a getty login; text console back on exit and after `kill -9` |
+| Incremental painting (dirty rows only, any order of changes) equals painting the whole frame; a property-based test with the existing `pbt` | Ctrl+Alt+Fn away and back: the screen comes back, keys work, no stuck modifier |
+| Damage union of two buffers: after any sequence of frames, both buffers equal the shadow + overlays | Suspend and resume |
+| evdev -> `vt.Key` table; xkbcommon text with keymaps compiled from RMLVO (us, jp) without devices | Mouse: selection, reporting in Vim, wheel, pointer drawn and hidden while typing |
+| Key repeat timer (delay, rate, release stops it, modifiers change mid-repeat) | Kitty images (e.g. `kitten icat`), emoji, CJK, Courier 10 Pitch |
+| Pointer: relative motion clamped, absolute scaled | Speed: `cat` of a large file; key echo feels immediate |
+| Seat state machine with a fake libseat: disable acknowledged, no present while disabled, modeset and full repaint after enable | A second output plugged in is left alone |
+| `ui` with a fake `Platform` and an in-process session (stage 0) | |
+
+[open] A KMS device in CI: `vkms` needs a kernel module, which GitHub
+runners may not allow; a QEMU VM with virtio-gpu (felis-tty's demo) is
+possible but slow. Not planned for stage 1.
+
+## 4. Stage 2 outline (not designed in detail)
+
+### 4.1 Where the boundary goes
+
+| Option | Daemon sends | Client needs | Late attach | Verdict |
+| --- | --- | --- | --- | --- |
+| **A. screen state** | rows of `screen.Cell` (changed rows only), cursor, images and placements, title, status, bell | fonts, painter; no libghostty | a full snapshot | **recommended**: `screen` was made independent of libghostty for this reason |
+| B. pty bytes | the raw output | its own libghostty | needs the terminal's state, which libghostty cannot export [assumed] | no |
+| C. pixels | frames | nothing | easy | no: each client has its own fonts and DPI |
+| D. no daemon: dtach, abduco, tmux inside dtty | | | dtach replays nothing; tmux re-emulates (Kitty graphics, OSC 7501 lost or changed) [assumed] | possible stopgap; does not meet the goal |
+
+Input goes the other way as events (3.6). The `Session` interface of
+stage 0 is the list of messages.
+
+### 4.2 Clients of different sizes
+
+One pty has one size. [checked: felis's survey, `docs/explanation/
+architecture/session-lifecycle.md`] Options:
+
+| Policy | Behaviour | Note |
+| --- | --- | --- |
+| **Active client owns** (latest input) | the size follows the client the user types in; others letterbox | felis, zmx, tmux `latest`; recommended |
+| Smallest | everyone shrinks to the smallest client | tmux `smallest`, zellij; penalises the big screen in use |
+| Largest / first | others crop or pan | cropping hides the cursor |
+
+The cell size in pixels (for Kitty image placement and pixel mouse
+reports) also follows the active client. Others scale images to their
+own cells.
+
+### 4.3 Viewport and selection per client?
+
+libghostty keeps one viewport and one selection per terminal
+[checked]. Per-client ones mean saving and restoring them around each
+client's sync, or keeping the selection client side over its own copy
+(felis). Recommendation: shared at first (tmux's copy mode is shared by
+the clients of a pane too); per client later if it gets in the way.
+
+### 4.4 Other points for stage 2
+
+- Socket in `$XDG_RUNTIME_DIR/dtty/` (`0700`). [assumed] logind keeps
+  one runtime directory per user while any of their sessions is alive,
+  so the ntw session and a VT login see the same one.
+- dtty does not stay resident today, by design. The daemon should start
+  on demand with the first client that asks for a shared session and
+  exit with its last program; `dtty` without that option stays
+  standalone.
+- Daemon and clients are the same build; a version mismatch is refused
+  rather than negotiated (felis negotiates; dtty does not need to).
+- The program's environment comes from whoever started the daemon
+  (`WAYLAND_DISPLAY` set or not).
+- OSC 52 and clipboard: the GUI client can copy to Wayland; the VT
+  client keeps its register.
+- [open] Whether logout of the ntw session kills the daemon depends on
+  logind's `KillUserProcesses`; a `systemd-run --user` scope may be
+  needed.
+
+## 5. Work items
+
+Stage 0 (no change in behaviour):
+
+- [ ] Add `internal/session` (pty, feed, terminal, `termMu`, wake callback, exit, password poll)
+- [ ] Add `internal/ui` with platform-neutral events and the `Platform` interface
+- [ ] Move key, mouse, selection, link, blink, toast and timer logic from `gui` to `ui`
+- [ ] Define the `Session` interface that `ui` uses; input as events
+- [ ] `gui` becomes SDL + GL + IME + clipboard only
+- [ ] Tests: `ui` with a fake platform; bench numbers unchanged
+
+Stage 1:
+
+- [ ] CPU painter (XRGB8888, clip rectangle) in `paint`; test against ImagePainter
+- [ ] Row-clipped layered painting and image damage; property-based test against `paint.Frame`
+- [ ] DRM ioctls in Go: resources, connector, mode, dumb buffers, FB, CRTC, page flip, events, DIRTYFB
+- [ ] Output choice (first connected, or by name) and DPI from the connector
+- [ ] Two-buffer present with damage union and overlays (cursor, toast, pointer)
+- [ ] libseat binding: open, devices, dispatch, enable/disable, switch session
+- [ ] libinput binding through libseat; keyboard and pointer events
+- [ ] xkbcommon binding: keymap from `[kms]`, text, unshifted, modifiers, Compose
+- [ ] evdev -> `vt.Key` table and key repeat timer
+- [ ] VT switch keys (`XF86Switch_VT_n`)
+- [ ] Pointer position, software pointer shapes, hide while typing
+- [ ] Internal clipboard register; OSC 52 into it
+- [ ] KMS main loop (`poll` on seat, input, DRM, eventfd; timers)
+- [ ] `cmd/dtty-kms` and the `[kms]` config table
+- [ ] CI and release: libseat, libinput, xkbcommon; second binary
+- [ ] README: how to run it from a VT
+- [ ] Checks on a real VT (3.9, right column)
+
+Stage 2 (to be designed after stage 1):
+
+- [ ] Wire format of the `Session` messages and the snapshot
+- [ ] Daemon start on demand, socket, exit with the last program
+- [ ] Size policy (active client owns), letterboxing
+- [ ] Image transfer per client
+
+## 6. Open questions
+
+| # | Question | Needed by | Recommendation |
+| --- | --- | --- | --- |
+| 1 | Start by hand after a getty login (a) | stage 1 start | yes |
+| 2 | Dumb buffers and CPU drawing rather than GBM/EGL | stage 1 start | yes |
+| 3 | A second binary `dtty-kms` rather than `dtty -kms` | stage 1 start | `dtty-kms` |
+| 4 | No IME on the VT | stage 1 start | none |
+| 5 | Clipboard on the VT: an internal register | during stage 1 | register |
+| 6 | Size policy with several clients | stage 2 | active client owns |
+| 7 | Shared or per-client viewport and selection | stage 2 | shared first |
+| 8 | Daemon per user or per session; start on demand | stage 2 | on demand |
