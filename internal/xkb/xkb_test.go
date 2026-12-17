@@ -121,6 +121,9 @@ func TestSwitchVT(t *testing.T) {
 	if n := SwitchVT(got.Sym); n != 3 {
 		t.Fatalf("Ctrl+Alt+F3: sym %#x, VT %d", got.Sym, n)
 	}
+	if name := SymName(got.Sym); name != "XF86Switch_VT_3" {
+		t.Fatalf("SymName = %q", name)
+	}
 	if n := SwitchVT(SymInsert); n != 0 {
 		t.Fatalf("Insert switches to VT %d", n)
 	}

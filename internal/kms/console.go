@@ -372,6 +372,7 @@ func (c *Console) Handle(uev ui.Event) bool {
 // seatChanged handles the seat being enabled (dtty's VT came back) or
 // disabled (another VT is in front).
 func (c *Console) seatChanged(e seat.Event) bool {
+	c.u.Mark("seat " + e.String())
 	switch e {
 	case seat.Enabled:
 		c.enabled = true
@@ -408,9 +409,16 @@ func (c *Console) input(e input.Event) bool {
 	case input.Key:
 		if e.Pressed {
 			k := c.kbd.Press(e.Code)
+			if k.Mods&(vt.ModCtrl|vt.ModAlt) == vt.ModCtrl|vt.ModAlt {
+				// For -trace: what Ctrl+Alt chords are, as VT switches
+				// depend on the keymap (and on laptops, on Fn).
+				c.u.Mark(fmt.Sprintf("key %d with Ctrl+Alt: %s", e.Code, xkb.SymName(k.Sym)))
+			}
 			if n := xkb.SwitchVT(k.Sym); n > 0 {
 				if err := c.seat.Switch(n); err != nil {
 					fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+				} else {
+					c.u.Mark(fmt.Sprintf("switch to VT %d requested", n))
 				}
 				return false
 			}

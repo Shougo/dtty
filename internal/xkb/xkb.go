@@ -16,6 +16,7 @@ import "C"
 
 import (
 	"errors"
+	"fmt"
 	"unsafe"
 
 	ghostty "go.mitchellh.com/libghostty"
@@ -270,6 +271,17 @@ const (
 	SymPageUp   = C.XKB_KEY_Prior
 	SymPageDown = C.XKB_KEY_Next
 )
+
+// SymName returns the name of a keysym, as "XF86Switch_VT_2", for
+// traces.
+func SymName(sym uint32) string {
+	var buf [64]C.char
+	n := C.xkb_keysym_get_name(C.xkb_keysym_t(sym), &buf[0], C.size_t(len(buf)))
+	if n < 0 {
+		return fmt.Sprintf("%#x", sym)
+	}
+	return C.GoString(&buf[0])
+}
 
 // SwitchVT returns the VT that a keysym switches to (XF86Switch_VT_1 to
 // XF86Switch_VT_12, which the default keymap puts on Ctrl+Alt+F1..F12),
