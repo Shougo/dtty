@@ -292,7 +292,7 @@ printf '\e]7501;state=clear\e\\'
 | --- | --- | --- |
 | `cmd/dtty` | command line | new |
 | `internal/config` | reads `config.toml` (pelletier/go-toml/v2) | new |
-| `internal/gui` | SDL3 window, input, input method, clipboard, OpenGL drawing: the platform of `ui` | ported (`internal/gui`) |
+| `internal/gui` | SDL3 window, input, input method, clipboard, OpenGL context: the platform of `ui` | ported (`internal/gui`) |
 | `internal/ui` | what keys, the mouse and output do; event loop, frame coalescing, timers (blink, password, autoscroll, toast); no SDL | split from `internal/gui` |
 | `internal/session` | the program on a pty, the reader and parser goroutines, the terminal and its lock | split from `internal/gui` |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
@@ -300,6 +300,7 @@ printf '\e]7501;state=clear\e\\'
 | `internal/status` | OSC 7501 program status records and the title prefix | new |
 | `internal/screen` | cells with resolved colors, cursor, dirty rows, images, the underlined link | new (replaces ng's `screen`) |
 | `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
+| `internal/glview` | draws `screen` with `glr`: grid textures kept between frames, images, cursor, overlays; no window code | split from `internal/gui` |
 | `internal/glr` | OpenGL 3.3 drawing of rectangles from textures, one instanced draw per batch; caches the shader program in `~/.cache/dtty` | new (to be ported to ng) |
 | `internal/pty` | starts the program on a pty (standard library only) | new |
 | `internal/font`, `internal/width`, `internal/atlas` | FreeType/fontconfig glyphs, character widths, glyph atlas | copied (one test format string fixed for Go 1.26 vet) |

@@ -16,14 +16,12 @@ package gui
 import "C"
 
 import (
-	"errors"
 	"fmt"
 	"unsafe"
 
-	"github.com/Shougo/dtty/internal/atlas"
 	"github.com/Shougo/dtty/internal/font"
 	"github.com/Shougo/dtty/internal/glr"
-	"github.com/Shougo/dtty/internal/screen"
+	"github.com/Shougo/dtty/internal/glview"
 	"github.com/Shougo/dtty/internal/ui"
 	"github.com/Shougo/dtty/internal/vt"
 )
@@ -46,17 +44,8 @@ type App struct {
 
 	win *C.SDL_Window
 	glc C.SDL_GLContext
-	// gl draws the window (see render.go).
-	gl        *glr.Renderer
-	screenTex *glr.Texture
-	atlasTex  *glr.Texture
-	packer    *atlas.Packer
-	glyphs    map[*font.Glyph]rect
-	upload    []byte
-	// textTex is the text in layered mode (see paintDirty), when
-	// screenTex holds only the backgrounds.
-	textTex *glr.Texture
-	layered bool
+	// view draws the window with OpenGL (package glview).
+	view *glview.View
 
 	imeArea   [5]int // last area sent to SDL_SetTextInputArea
 	presented bool
@@ -65,11 +54,6 @@ type App struct {
 	presentedOutput bool
 	// fontDPI is the DPI the fonts were loaded for.
 	fontDPI float64
-
-	// imageTex are the textures of the images on screen; imageGen is the
-	// screen.ImageGen they were last checked against.
-	imageTex map[*screen.Bitmap]*glr.Texture
-	imageGen uint64
 }
 
 // mark writes a startup step to the trace.
@@ -80,10 +64,8 @@ func (a *App) mark(what string) { a.u.Mark(what) }
 // goroutine.
 func Run(opt Options) error {
 	a := &App{
-		opt:      opt,
-		ev:       new(C.SDL_Event),
-		glyphs:   map[*font.Glyph]rect{},
-		imageTex: map[*screen.Bitmap]*glr.Texture{},
+		opt: opt,
+		ev:  new(C.SDL_Event),
 	}
 	skipDrircScan()
 	// The program starts first, in parallel with fontconfig and SDL: a
@@ -141,7 +123,6 @@ func Run(opt Options) error {
 	if fl.err != nil {
 		return fl.err
 	}
-	a.packer = atlas.NewPacker(atlasSize, atlasSize)
 	a.setFonts(fl.set, fontDPI)
 	a.mark("fonts loaded (" + a.u.Fonts().Describe() + ")")
 
@@ -159,14 +140,15 @@ func Run(opt Options) error {
 	}
 	defer C.SDL_GL_DestroyContext(a.glc)
 	a.mark("opengl context created")
-	if a.gl, err = glr.New(C.dtty_gl_getproc(), glCacheDir()); err != nil {
+	gl, err := glr.New(C.dtty_gl_getproc(), glCacheDir())
+	if err != nil {
 		return err
 	}
-	defer a.forgetImageTextures()
-	if a.atlasTex = a.gl.NewTexture(atlasSize, atlasSize, false, nil); a.atlasTex == nil {
-		return errors.New("glr: cannot make the glyph atlas texture")
+	if a.view, err = glview.New(gl); err != nil {
+		return err
 	}
-	a.mark("renderer created (" + a.gl.Info + ")")
+	defer a.view.Close()
+	a.mark("renderer created (" + gl.Info + ")")
 
 	if dpi := a.dpi(); dpi != a.fontDPI {
 		if err := a.loadFontsAt(dpi); err != nil {

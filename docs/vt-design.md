@@ -389,7 +389,7 @@ Stage 0 (no change in behaviour):
 - [ ] Define the `Session` interface that `ui` uses; input as events
   (`ui` still calls `session.Session` and `vt.Terminal` directly)
 - [x] `gui` becomes SDL + GL + IME + clipboard only
-- [ ] Keep the GL drawing (`render.go`) free of SDL, for a later GBM output
+- [x] Keep the GL drawing free of SDL, for a later GBM output (`internal/glview`)
 - [x] Tests: `ui` with a fake platform; bench numbers unchanged
 
 Stage 1:
