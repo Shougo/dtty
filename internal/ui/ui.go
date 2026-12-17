@@ -13,6 +13,7 @@ package ui
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"time"
 
@@ -68,6 +69,12 @@ type Options struct {
 	// of output, time spent parsing, copying cells, painting and
 	// presenting, cgo calls), or nil.
 	Stats io.Writer
+	// Conn, if not nil, is a connection to a session daemon: the
+	// program runs there (docs/vt-design.md, stage 2), and Command,
+	// TermName, Scrollback and the colors are the daemon's business.
+	Conn net.Conn
+	// Version is this build's version, which the daemon must share.
+	Version string
 }
 
 // Event is an event of the platform, opaque to the UI.
@@ -216,8 +223,40 @@ func New(opt Options, h Hooks) (*UI, error) {
 	if u.traceStart.IsZero() {
 		u.traceStart = time.Now()
 	}
-	so := session.Options{
-		Command: opt.Command, Env: h.Env, TermName: opt.TermName,
+	if opt.Conn != nil {
+		r, err := dialRemote(opt.Conn, opt.Version, h.Wake)
+		if err != nil {
+			return nil, err
+		}
+		u.t = r
+		u.Mark("session attached")
+	} else {
+		so := SessionOptions(opt, h.Env)
+		so.Wake, so.Mark = h.Wake, u.Mark
+		if opt.Stats != nil {
+			u.stats = newStats()
+			so.Written = u.stats.written
+			so.Counts = &u.stats.feed
+		}
+		sess, err := session.Start(so)
+		if err != nil {
+			return nil, err
+		}
+		u.t = sess
+	}
+	u.scr = screen.New(opt.Cols, opt.Rows)
+	if opt.CursorText != nil {
+		u.scr.CursorText, u.scr.HasCursorText = *opt.CursorText, true
+	}
+	return u, nil
+}
+
+// SessionOptions are the options of the session that runs the program
+// with env, in this process or in a session daemon. Wake is for the
+// caller to set.
+func SessionOptions(opt Options, env []string) session.Options {
+	return session.Options{
+		Command: opt.Command, Env: env, TermName: opt.TermName,
 		Cols: opt.Cols, Rows: opt.Rows,
 		Terminal: vt.Options{
 			TermName:    opt.TermName,
@@ -227,27 +266,11 @@ func New(opt Options, h Hooks) (*UI, error) {
 			CursorBlink: &opt.CursorBlink,
 			Selection:   opt.Selection,
 		},
-		Wake: h.Wake,
-		Mark: u.Mark,
 	}
-	if opt.Stats != nil {
-		u.stats = newStats()
-		so.Written = u.stats.written
-		so.Counts = &u.stats.feed
-	}
-	sess, err := session.Start(so)
-	if err != nil {
-		return nil, err
-	}
-	u.t = sess
-	u.scr = screen.New(opt.Cols, opt.Rows)
-	if opt.CursorText != nil {
-		u.scr.CursorText, u.scr.HasCursorText = *opt.CursorText, true
-	}
-	return u, nil
 }
 
-// Close ends the program and the terminal, reports the stats and
+// Close ends the program and the terminal (or detaches from a session
+// daemon, which keeps them), reports the stats and
 // releases the session's lock.
 func (u *UI) Close() {
 	u.t.Close()
@@ -645,6 +668,9 @@ func (u *UI) TerminalChanged() {
 		changed = true
 	}
 	u.updateTitle()
+	if text, ok := u.t.TakeClipboard(); ok {
+		u.p.SetClipboard(text, false)
+	}
 	// A bell, or a program that started waiting for the user (OSC 7501
 	// blocked, done or error), asks the window manager for attention.
 	bell, attention := u.t.TakeBell(), u.t.TakeAttention()

@@ -336,7 +336,9 @@ func (d *Daemon) serve(conn net.Conn) {
 	r := wire.NewReader(bufio.NewReader(conn))
 	m, err := r.Read()
 	if err != nil {
-		d.logf("hello: %v", err)
+		if !errors.Is(err, io.EOF) { // EOF: List looking
+			d.logf("hello: %v", err)
+		}
 		c.q.close()
 		return
 	}

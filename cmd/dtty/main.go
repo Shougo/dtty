@@ -3,7 +3,8 @@
 //
 // Usage:
 //
-//	dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-class app_id] [-e command [args...]]
+//	dtty [-version] [-config file] [-font spec] [-term name] [-geometry COLSxROWS] [-class app_id] [-session name] [-e command [args...]]
+//	dtty -sessions
 //
 // For measuring (see scripts/bench): -stats prints counts of the work
 // done when dtty exits; -cpuprofile, -memprofile and -exectrace write
@@ -11,6 +12,10 @@
 //
 // Settings come from $XDG_CONFIG_HOME/dtty/config.toml (see package
 // config); -font and -term override the file.
+//
+// With -session NAME, the program runs in a daemon of its own, started
+// on demand: closing the window detaches, and dtty-kms -session NAME on
+// a VT shows the same program. -daemon NAME is how that daemon runs.
 package main
 
 import (
@@ -33,6 +38,9 @@ func main() {
 	trace := flag.Bool("trace", false, "print startup steps to stderr")
 	exec := flag.Bool("e", false, "run the remaining arguments as the command")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	session := flag.String("session", "", "show session `NAME`, starting it if needed; the program outlives the window")
+	daemonName := flag.String("daemon", "", "run the program of session `NAME` for its clients (started by -session)")
+	sessions := flag.Bool("sessions", false, "list the running sessions and exit")
 	stats := flag.Bool("stats", false, "print counts of the work done to stderr on exit")
 	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile (pprof) to this file")
 	memProfile := flag.String("memprofile", "", "write a heap profile (pprof) to this file on exit")
@@ -65,6 +73,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "dtty:", err)
 		fmt.Fprintln(os.Stderr, "dtty: using the built-in settings")
 	}
+	if *sessions {
+		if err := cli.ListSessions(); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	sessionFlags := cli.SessionFlags{Config: *configPath, Term: *term, Command: command}
 	if len(command) == 0 {
 		command = cfg.Command
 	}
@@ -87,6 +103,21 @@ func main() {
 		opt.Stats = os.Stderr
 	}
 	opt.AppID = *class
+	if *daemonName != "" {
+		if err := cli.RunDaemon(*daemonName, opt.Options); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *session != "" {
+		so, err := cli.ConnectSession(*session, sessionFlags)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dtty:", err)
+			os.Exit(1)
+		}
+		opt.Conn, opt.Version = so.Conn, so.Version
+	}
 	stop, err := startProfiles(*cpuProfile, *execTrace)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dtty:", err)

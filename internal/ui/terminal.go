@@ -36,6 +36,9 @@ type Terminal interface {
 	TakeTitle() (string, bool)
 	TakeBell() bool
 	TakeAttention() bool
+	// TakeClipboard returns text another client of the same session
+	// copied, once (decision 11).
+	TakeClipboard() (string, bool)
 	// PasswordInput reports whether the program seems to read a
 	// password.
 	PasswordInput() bool

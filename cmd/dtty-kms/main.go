@@ -5,7 +5,11 @@
 //
 // Usage:
 //
-//	dtty-kms [-version] [-config file] [-font spec] [-term name] [-output connector] [-dpi n] [-e command [args...]]
+//	dtty-kms [-version] [-config file] [-font spec] [-term name] [-output connector] [-dpi n] [-session name] [-e command [args...]]
+//	dtty-kms -sessions
+//
+// With -session, the program runs in a session daemon that dtty in a
+// window can attach to as well (docs/vt-design.md, stage 2).
 //
 // It reads the same config.toml as dtty; the [kms] table holds what only
 // the VT needs.
@@ -33,6 +37,9 @@ func main() {
 	trace := flag.Bool("trace", false, "print startup steps to stderr")
 	exec := flag.Bool("e", false, "run the remaining arguments as the command")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	session := flag.String("session", "", "show session `NAME`, starting it if needed; the program outlives the console")
+	daemonName := flag.String("daemon", "", "run the program of session `NAME` for its clients (started by -session)")
+	sessions := flag.Bool("sessions", false, "list the running sessions and exit")
 	stats := flag.Bool("stats", false, "print counts of the work done to stderr on exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: dtty-kms [options] [-e command [args...]]\n")
@@ -54,6 +61,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "dtty-kms:", err)
 		fmt.Fprintln(os.Stderr, "dtty-kms: using the built-in settings")
 	}
+	if *sessions {
+		if err := cli.ListSessions(); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	sessionFlags := cli.SessionFlags{Config: *configPath, Term: *term, Command: command}
 	if len(command) == 0 {
 		command = cfg.Command
 	}
@@ -104,6 +119,21 @@ func main() {
 	}
 	if *stats {
 		opt.Stats = os.Stderr
+	}
+	if *daemonName != "" {
+		if err := cli.RunDaemon(*daemonName, opt.Options); err != nil {
+			fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *session != "" {
+		so, err := cli.ConnectSession(*session, sessionFlags)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+			os.Exit(1)
+		}
+		opt.Conn, opt.Version = so.Conn, so.Version
 	}
 	if err := kms.Run(opt); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty-kms:", err)
