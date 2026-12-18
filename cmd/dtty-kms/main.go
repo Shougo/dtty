@@ -90,6 +90,10 @@ func main() {
 			Accel: cfg.KMS.Touchpad.Accel, Tap: cfg.KMS.Touchpad.Tap,
 			DWT: cfg.KMS.Touchpad.DWT, NaturalScroll: cfg.KMS.Touchpad.NaturalScroll,
 		},
+		Mouse: input.Mouse{
+			Accel: cfg.KMS.Mouse.Accel, AccelProfile: cfg.KMS.Mouse.AccelProfile,
+			NaturalScroll: cfg.KMS.Mouse.NaturalScroll, LeftHanded: cfg.KMS.Mouse.LeftHanded,
+		},
 	}
 	if cfg.KMS.RepeatRate > 0 {
 		opt.RepeatInterval = time.Second / time.Duration(cfg.KMS.RepeatRate)

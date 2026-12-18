@@ -29,7 +29,7 @@ func (d *devices) CloseDevice(fd, id int) {
 // nothing and closes.
 func TestNoDevices(t *testing.T) {
 	d := &devices{}
-	in, err := New("seat-dtty-test", d, Touchpad{})
+	in, err := New("seat-dtty-test", d, Settings{})
 	if err != nil {
 		t.Skipf("no libinput context: %v", err)
 	}

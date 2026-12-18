@@ -68,6 +68,27 @@ type Touchpad struct {
 	NaturalScroll *bool
 }
 
+// Mouse configures the pointer devices that are not touchpads: mice,
+// trackballs and pointing sticks. A nil or empty field keeps
+// libinput's default.
+type Mouse struct {
+	// Accel is the pointer speed, from -1 (slowest) to 1 (fastest).
+	Accel *float64
+	// AccelProfile is "flat" (constant speed) or "adaptive" (faster
+	// when moved faster).
+	AccelProfile string
+	// NaturalScroll turns the wheel the other way.
+	NaturalScroll *bool
+	// LeftHanded swaps the left and right buttons.
+	LeftHanded *bool
+}
+
+// Settings holds the settings applied to each device as it is added.
+type Settings struct {
+	Touchpad Touchpad
+	Mouse    Mouse
+}
+
 // Input is a libinput context for the devices of one seat.
 type Input struct {
 	li       *C.struct_libinput
@@ -75,7 +96,7 @@ type Input struct {
 	h        cgo.Handle
 	dev      Device
 	ids      map[int]int // fd -> the seat's device id
-	touchpad Touchpad
+	settings Settings
 }
 
 //export dttyInputOpen
@@ -103,10 +124,10 @@ func dttyInputClose(h C.uintptr_t, fd C.int) {
 }
 
 // New creates a libinput context for the input devices of the seat
-// named seat (as seat0), opened through dev, with touchpads configured
-// as tp.
-func New(seat string, dev Device, tp Touchpad) (*Input, error) {
-	in := &Input{dev: dev, ids: map[int]int{}, touchpad: tp}
+// named seat (as seat0), opened through dev, with touchpads and mice
+// configured as set says.
+func New(seat string, dev Device, set Settings) (*Input, error) {
+	in := &Input{dev: dev, ids: map[int]int{}, settings: set}
 	in.udev = C.udev_new()
 	if in.udev == nil {
 		return nil, errors.New("input: cannot create a udev context")
@@ -246,13 +267,20 @@ func isTouchpad(d *C.struct_libinput_device) bool {
 	return C.libinput_device_config_tap_get_finger_count(d) > 0
 }
 
-// configure applies the touchpad settings to a new touchpad. A setting
-// the device lacks is skipped.
+// configure applies the settings to a new device: the touchpad
+// settings to a touchpad, the mouse settings to any other pointer
+// device. A setting the device lacks is skipped.
 func (in *Input) configure(d *C.struct_libinput_device) {
-	tp := in.touchpad
-	if !isTouchpad(d) {
-		return
+	switch {
+	case isTouchpad(d):
+		in.configureTouchpad(d)
+	case C.libinput_device_has_capability(d, C.LIBINPUT_DEVICE_CAP_POINTER) != 0:
+		in.configureMouse(d)
 	}
+}
+
+func (in *Input) configureTouchpad(d *C.struct_libinput_device) {
+	tp := in.settings.Touchpad
 	if tp.Tap != nil {
 		v := C.enum_libinput_config_tap_state(C.LIBINPUT_CONFIG_TAP_DISABLED)
 		if *tp.Tap {
@@ -267,12 +295,47 @@ func (in *Input) configure(d *C.struct_libinput_device) {
 		}
 		C.libinput_device_config_dwt_set_enabled(d, v)
 	}
-	if tp.Accel != nil && C.libinput_device_config_accel_is_available(d) != 0 {
-		C.libinput_device_config_accel_set_speed(d, C.double(min(1, max(-1, *tp.Accel))))
+	setAccel(d, tp.Accel)
+	setNaturalScroll(d, tp.NaturalScroll)
+}
+
+func (in *Input) configureMouse(d *C.struct_libinput_device) {
+	m := in.settings.Mouse
+	if p, ok := accelProfile(m.AccelProfile); ok && C.libinput_device_config_accel_get_profiles(d)&C.uint32_t(p) != 0 {
+		C.libinput_device_config_accel_set_profile(d, p)
 	}
-	if tp.NaturalScroll != nil && C.libinput_device_config_scroll_has_natural_scroll(d) != 0 {
+	setAccel(d, m.Accel)
+	setNaturalScroll(d, m.NaturalScroll)
+	if m.LeftHanded != nil && C.libinput_device_config_left_handed_is_available(d) != 0 {
 		v := C.int(0)
-		if *tp.NaturalScroll {
+		if *m.LeftHanded {
+			v = 1
+		}
+		C.libinput_device_config_left_handed_set(d, v)
+	}
+}
+
+// accelProfile returns libinput's profile for a name of Mouse.AccelProfile.
+func accelProfile(name string) (C.enum_libinput_config_accel_profile, bool) {
+	switch name {
+	case "flat":
+		return C.LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT, true
+	case "adaptive":
+		return C.LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE, true
+	}
+	return 0, false
+}
+
+func setAccel(d *C.struct_libinput_device, accel *float64) {
+	if accel != nil && C.libinput_device_config_accel_is_available(d) != 0 {
+		C.libinput_device_config_accel_set_speed(d, C.double(min(1, max(-1, *accel))))
+	}
+}
+
+func setNaturalScroll(d *C.struct_libinput_device, on *bool) {
+	if on != nil && C.libinput_device_config_scroll_has_natural_scroll(d) != 0 {
+		v := C.int(0)
+		if *on {
 			v = 1
 		}
 		C.libinput_device_config_scroll_set_natural_scroll_enabled(d, v)

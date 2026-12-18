@@ -186,6 +186,8 @@ type KMS struct {
 	RepeatRate  int
 	// Touchpad is the [kms.touchpad] table.
 	Touchpad Touchpad
+	// Mouse is the [kms.mouse] table.
+	Mouse Mouse
 }
 
 // Touchpad configures touchpads under dtty-kms (under a display
@@ -196,6 +198,19 @@ type Touchpad struct {
 	// Tap makes a tap a click; DWT disables the touchpad while typing;
 	// NaturalScroll scrolls the content with the fingers.
 	Tap, DWT, NaturalScroll *bool
+}
+
+// Mouse configures the pointer devices other than touchpads (mice,
+// trackballs, pointing sticks) under dtty-kms. A nil or empty field
+// keeps libinput's default.
+type Mouse struct {
+	// Accel is the pointer speed, from -1 to 1.
+	Accel *float64
+	// AccelProfile is "flat" or "adaptive".
+	AccelProfile string
+	// NaturalScroll turns the wheel the other way; LeftHanded swaps
+	// the left and right buttons.
+	NaturalScroll, LeftHanded *bool
 }
 
 // CopyOnSelect is where a selection made with the mouse is copied.
@@ -343,6 +358,12 @@ type file struct {
 			DWT           *bool    `toml:"dwt"`
 			NaturalScroll *bool    `toml:"natural_scroll"`
 		} `toml:"touchpad"`
+		Mouse struct {
+			Accel         *float64 `toml:"accel"`
+			AccelProfile  *string  `toml:"accel_profile"`
+			NaturalScroll *bool    `toml:"natural_scroll"`
+			LeftHanded    *bool    `toml:"left_handed"`
+		} `toml:"mouse"`
 	} `toml:"kms"`
 }
 
@@ -536,6 +557,19 @@ func parseKMS(k *KMS, f *file) error {
 		return errors.New("kms.touchpad.accel: must be from -1 to 1")
 	}
 	k.Touchpad = Touchpad{Accel: t.Accel, Tap: t.Tap, DWT: t.DWT, NaturalScroll: t.NaturalScroll}
+	m := f.KMS.Mouse
+	if m.Accel != nil && (*m.Accel < -1 || *m.Accel > 1) {
+		return errors.New("kms.mouse.accel: must be from -1 to 1")
+	}
+	k.Mouse = Mouse{Accel: m.Accel, NaturalScroll: m.NaturalScroll, LeftHanded: m.LeftHanded}
+	if m.AccelProfile != nil {
+		switch *m.AccelProfile {
+		case "flat", "adaptive":
+			k.Mouse.AccelProfile = *m.AccelProfile
+		default:
+			return errors.New(`kms.mouse.accel_profile: must be "flat" or "adaptive"`)
+		}
+	}
 	return nil
 }
 

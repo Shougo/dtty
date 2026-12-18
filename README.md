@@ -292,6 +292,12 @@ accel = 0.5          # pointer speed, -1 to 1
 tap = true           # tap to click
 dwt = true           # disable while typing
 natural_scroll = false
+
+[kms.mouse]          # mice, trackballs, pointing sticks; unset keys keep libinput's defaults
+accel = 0            # pointer speed, -1 to 1
+accel_profile = "adaptive"  # or "flat": the same speed however fast it moves
+natural_scroll = false
+left_handed = false  # swap the left and right buttons
 ```
 
 | Key | Default | Meaning |
@@ -301,6 +307,7 @@ natural_scroll = false
 | `kms.xkb_*` | xkbcommon's defaults (`XKB_DEFAULT_LAYOUT` and so on) | keyboard layout, as `setxkbmap` names it |
 | `kms.repeat_delay`, `kms.repeat_rate` | `600`, `25` | key repeat, as xkb's defaults |
 | `kms.touchpad.*` | libinput's (no tap, speed 0) | touchpad speed, tap to click, disable while typing, natural scrolling; a compositor sets these under a desktop |
+| `kms.mouse.*` | libinput's (speed 0, adaptive for most mice) | the same for the other pointer devices, plus the acceleration profile and left-handed buttons |
 
 What differs from the window:
 

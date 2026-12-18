@@ -37,6 +37,8 @@ type Options struct {
 	RepeatDelay, RepeatInterval time.Duration
 	// Touchpad configures touchpads.
 	Touchpad input.Touchpad
+	// Mouse configures the other pointer devices.
+	Mouse input.Mouse
 }
 
 // Console is the VT front end: the ui.Platform of a UI shown with KMS
@@ -195,7 +197,7 @@ func Run(opt Options) error {
 		return err
 	}
 	defer c.kbd.Close()
-	if c.in, err = input.New(c.seat.Name(), c.seat, opt.Touchpad); err != nil {
+	if c.in, err = input.New(c.seat.Name(), c.seat, input.Settings{Touchpad: opt.Touchpad, Mouse: opt.Mouse}); err != nil {
 		return err
 	}
 	defer c.in.Close()
