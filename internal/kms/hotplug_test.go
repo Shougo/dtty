@@ -1,0 +1,128 @@
+package kms
+
+import (
+	"strings"
+	"testing"
+)
+
+func hotplugRes() *Resources {
+	m1080 := Mode{W: 1920, H: 1080, Refresh: 60, Preferred: true}
+	m720 := Mode{W: 1280, H: 720, Refresh: 60, Preferred: true}
+	return &Resources{
+		CRTCs: []uint32{40, 41},
+		Connectors: []Connector{
+			{ID: 2, Name: "HDMI-A-1", Connected: true, Modes: []Mode{m1080}, Encoder: 10, Encoders: []uint32{10}, MMWidth: 600},
+			{ID: 3, Name: "eDP-1", Connected: true, Modes: []Mode{m720}, Encoders: []uint32{11}, MMWidth: 310},
+		},
+		Encoders: []Encoder{
+			{ID: 10, CRTC: 40, PossibleCRTCs: 0b11},
+			{ID: 11, PossibleCRTCs: 0b11},
+		},
+	}
+}
+
+func TestRechoose(t *testing.T) {
+	res := hotplugRes()
+	cur, err := Choose(res, "HDMI-A-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another display came: stay (decided 2026-12-18).
+	if got, moved, err := Rechoose(res, cur, ""); err != nil || moved || got.Connector.ID != 2 {
+		t.Fatalf("nothing changed: %v moved %v err %v", got.Connector.Name, moved, err)
+	}
+
+	// The display in use is unplugged: move to the one left.
+	res.Connectors[0].Connected = false
+	res.Connectors[0].Modes = nil
+	got, moved, err := Rechoose(res, cur, "")
+	if err != nil || !moved || got.Connector.Name != "eDP-1" || got.Mode.W != 1280 {
+		t.Fatalf("unplugged: %s %v moved %v err %v", got.Connector.Name, got.Mode, moved, err)
+	}
+
+	// Another display on the same connector, without the old mode:
+	// stay on it, in its preferred mode.
+	res = hotplugRes()
+	res.Connectors[0].Modes = []Mode{{W: 2560, H: 1440, Refresh: 60, Preferred: true}}
+	got, moved, err = Rechoose(res, cur, "")
+	if err != nil || !moved || got.Connector.ID != 2 || got.Mode.W != 2560 || got.CRTC != 40 {
+		t.Fatalf("new mode: %s %v CRTC %d moved %v err %v", got.Connector.Name, got.Mode, got.CRTC, moved, err)
+	}
+
+	// Nothing connected: an error, and the caller keeps what it has.
+	res = hotplugRes()
+	for i := range res.Connectors {
+		res.Connectors[i].Connected = false
+	}
+	if _, _, err := Rechoose(res, cur, ""); err == nil {
+		t.Fatal("chose a display with none connected")
+	}
+}
+
+func TestRechooseNamed(t *testing.T) {
+	res := hotplugRes()
+	res.Connectors = append(res.Connectors, Connector{ID: 4, Name: "DP-1", Connected: true,
+		Modes: []Mode{{W: 800, H: 600, Refresh: 60}}, Encoders: []uint32{11}})
+	cur, _ := Choose(res, "HDMI-A-1")
+	res.Connectors[0].Connected = false
+	// kms.output names DP-1: it is preferred to the first connected.
+	got, moved, err := Rechoose(res, cur, "DP-1")
+	if err != nil || !moved || got.Connector.Name != "DP-1" {
+		t.Fatalf("named: %s moved %v err %v", got.Connector.Name, moved, err)
+	}
+}
+
+// TestMoveTo: after the display goes away, the next frame is a mode
+// set on the new connector and the grid fits its size.
+func TestMoveTo(t *testing.T) {
+	c, d := console(t, "sh", "-c", "sleep 5")
+	res := hotplugRes()
+	c.target, _ = Choose(res, "HDMI-A-1")
+	var made []string
+	c.newOutput = func(w, h int) (Output, error) {
+		made = append(made, itoa(w)+"x"+itoa(h))
+		return &fakeOutput{}, nil
+	}
+	c.opt.DPI = 96 // fonts unchanged
+	res.Connectors[0].Connected = false
+	if !c.rechoose(res) {
+		t.Fatal("no frame asked for")
+	}
+	if c.target.Connector.Name != "eDP-1" || strings.Join(made, ",") != "1280x720" {
+		t.Fatalf("target %s, outputs %v", c.target.Connector.Name, made)
+	}
+	if w, h := c.u.PixelSize(); w != 1280 || h != 720 {
+		t.Errorf("UI size %dx%d", w, h)
+	}
+	d.calls = nil
+	c.Present()
+	if len(d.calls) != 1 || d.calls[0] != "modeset" {
+		t.Errorf("calls %v, want a mode set", d.calls)
+	}
+}
+
+func itoa(n int) string {
+	s := ""
+	for {
+		s = string(rune('0'+n%10)) + s
+		n /= 10
+		if n == 0 {
+			return s
+		}
+	}
+}
+
+func TestHotplugMonitor(t *testing.T) {
+	h, err := newHotplug()
+	if err != nil {
+		t.Skipf("no udev monitor: %v", err)
+	}
+	defer h.close()
+	if h.Fd() < 0 {
+		t.Fatalf("fd %d", h.Fd())
+	}
+	if h.Read() {
+		t.Error("a hotplug with no event")
+	}
+}

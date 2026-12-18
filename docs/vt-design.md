@@ -545,6 +545,7 @@ Stage 1 (done in the code; not yet run on a real VT):
 - [x] `cmd/dtty-kms` and the `[kms]` config table
 - [x] CI and release: libseat, libinput, xkbcommon; second binary
 - [x] README: how to run it from a VT
+- [x] Displays plugged in or out (decided 2026-12-18, option B): udev's DRM hotplug events are watched; when the connector in use goes away, or no longer offers its mode, dtty-kms moves to `kms.output` if connected, else the first connected display, with new buffers, a mode set, the grid fitted and the fonts at the new density. A display that comes is not followed. While another VT is in front, the check waits for the VT to come back
 - [ ] Checks on a real VT (3.9, right column)
 
 Stage 2 (designed in 4.5 to 4.12; in this order, each step usable on

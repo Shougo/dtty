@@ -306,7 +306,7 @@ What differs from the window:
 
 | | dtty | dtty-kms |
 | --- | --- | --- |
-| Size | window size | the display's mode, fixed |
+| Size | window size | the display's mode; if that display is unplugged, dtty-kms moves to one still connected (`kms.output` first), in its mode, with the fonts at its density |
 | Clipboard | the desktop's clipboard and primary selection | one register of dtty-kms's own, lost on exit; selections, Ctrl+Shift+C/V, Shift+Insert, the middle click and OSC 52 use it |
 | Input method | Fcitx 5, IBus | none (Compose and dead keys work) |
 | Title, OSC 7501 status, bell | window title, urgency | not shown |

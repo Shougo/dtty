@@ -46,15 +46,22 @@ type Console struct {
 	opt Options
 	u   *ui.UI
 
-	seat    *seat.Seat
-	dev     *Device
-	disp    display // dev, but a fake in tests
-	devFd   int
-	devID   int
-	target  Target
-	saved   CRTCState
-	out     Output
-	in      *input.Input
+	seat   *seat.Seat
+	dev    *Device
+	disp   display // dev, but a fake in tests
+	devFd  int
+	devID  int
+	target Target
+	saved  CRTCState
+	out    Output
+	in     *input.Input
+	hp     *hotplug // nil if udev could not be watched
+	// newOutput makes the output for a mode (NewDumbOutput on dev; a
+	// fake in tests).
+	newOutput func(w, h int) (Output, error)
+	// recheck is set when displays changed while another VT was in
+	// front: they are looked at when the VT comes back.
+	recheck bool
 	kbd     *xkb.Keyboard
 	repeat  xkb.Repeater
 	wakeP   *wakePipe
@@ -104,6 +111,7 @@ const (
 	evInput
 	evFlip
 	evRepeat
+	evHotplug
 )
 
 // event is an event of the console: from the seat, the input devices,
@@ -164,6 +172,11 @@ func Run(opt Options) error {
 		return err
 	}
 	defer c.closeDisplay()
+	if c.hp, err = newHotplug(); err != nil {
+		fmt.Fprintln(os.Stderr, "dtty-kms: displays plugged in or out will not be noticed:", err)
+	} else {
+		defer c.hp.close()
+	}
 	m := c.target.Mode
 	u.Mark(fmt.Sprintf("display %s %v (%d mm wide)", c.target.Connector.Name, m, c.target.Connector.MMWidth))
 
@@ -246,11 +259,13 @@ func (c *Console) useDevice(fd int) error {
 		return err
 	}
 	saved, _ := dev.GetCRTC(t.CRTC)
-	out, err := NewDumbOutput(dev, t.Mode.W, t.Mode.H)
+	newOutput := func(w, h int) (Output, error) { return NewDumbOutput(dev, w, h) }
+	out, err := newOutput(t.Mode.W, t.Mode.H)
 	if err != nil {
 		return err
 	}
 	c.dev, c.disp, c.target, c.saved, c.out = dev, dev, t, saved, out
+	c.newOutput = newOutput
 	return nil
 }
 
@@ -300,6 +315,9 @@ func (c *Console) read(ms int) {
 		{fd: int32(c.in.Fd()), events: pollIn},
 		{fd: int32(c.dev.Fd()), events: pollIn},
 	}
+	if c.hp != nil {
+		fds = append(fds, pollFd{fd: int32(c.hp.Fd()), events: pollIn})
+	}
 	if err := poll(fds, ms); err != nil {
 		fmt.Fprintln(os.Stderr, "dtty-kms: poll:", err)
 		return
@@ -328,6 +346,9 @@ func (c *Console) read(ms int) {
 		if n, err := c.dev.Events(); err == nil && n > 0 {
 			c.queue = append(c.queue, event{typ: evFlip})
 		}
+	}
+	if len(fds) > 4 && fds[4].revents != 0 && c.hp.Read() {
+		c.queue = append(c.queue, event{typ: evHotplug})
 	}
 	if code, ok := c.repeat.Due(time.Now()); ok {
 		c.queue = append(c.queue, event{typ: evRepeat, code: code})
@@ -367,6 +388,12 @@ func (c *Console) Handle(uev ui.Event) bool {
 		if c.enabled {
 			present = c.input(ev.in)
 		}
+	case evHotplug:
+		if !c.enabled {
+			c.recheck = true // the display is not ours now
+			break
+		}
+		present = c.displaysChanged()
 	}
 	return present || c.pointerChanged
 }
@@ -382,6 +409,10 @@ func (c *Console) seatChanged(e seat.Event) bool {
 		c.buttons = map[vt.MouseButton]bool{}
 		if err := c.in.Resume(); err != nil {
 			fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+		}
+		if c.recheck {
+			c.recheck = false
+			c.displaysChanged()
 		}
 		// Another session may have set its own mode and buffers.
 		c.modeset, c.flipping, c.flipWanted = true, false, false
@@ -638,3 +669,64 @@ func (c *Console) ShowPointer(show bool) {
 
 // Mods implements ui.Platform.
 func (c *Console) Mods() vt.Mods { return c.kbd.Mods() }
+
+// displaysChanged looks at the connectors again after a display was
+// plugged in or out, and moves to another one if the one in use is
+// gone. It reports whether a frame must be presented.
+func (c *Console) displaysChanged() bool {
+	res, err := c.dev.Resources()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+		return false
+	}
+	return c.rechoose(res)
+}
+
+func (c *Console) rechoose(res *Resources) bool {
+	t, moved, err := Rechoose(res, c.target, c.opt.Output)
+	if err != nil {
+		// Nothing connected: keep everything for when one comes.
+		c.u.Mark("displays changed: " + err.Error())
+		return false
+	}
+	if !moved {
+		c.target = t
+		return false
+	}
+	return c.moveTo(t)
+}
+
+// moveTo shows the frames on another display, or in another mode: new
+// buffers, a mode set, the grid fitted to the new size, and the fonts
+// loaded again if the pixel density changed.
+func (c *Console) moveTo(t Target) bool {
+	out, err := c.newOutput(t.Mode.W, t.Mode.H)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+		return false
+	}
+	c.out.Close()
+	c.out, c.target = out, t
+	if c.dev != nil {
+		c.saved, _ = c.dev.GetCRTC(t.CRTC)
+	}
+	c.modeset, c.flipping, c.flipWanted = true, false, false
+	c.u.Mark(fmt.Sprintf("display %s %v (%d mm wide)", t.Connector.Name, t.Mode, t.Connector.MMWidth))
+	if c.opt.DPI <= 0 {
+		if dpi := DPI(t.Mode.W, t.Connector.MMWidth); dpi != c.dpi {
+			f, err := font.NewSet(c.opt.Font, c.opt.FontWide, dpi, c.opt.Linespace)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+			} else {
+				c.dpi = dpi
+				c.u.SetFonts(f)
+			}
+		}
+	}
+	c.px = min(c.px, float64(t.Mode.W-1))
+	c.py = min(c.py, float64(t.Mode.H-1))
+	c.u.Resize(t.Mode.W, t.Mode.H)
+	c.u.TerminalChanged()
+	c.PaintDirty()
+	return true
+}
