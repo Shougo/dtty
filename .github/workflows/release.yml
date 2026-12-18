@@ -38,6 +38,8 @@ jobs:
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
+      # libsystemd-dev: Ubuntu 22.04's libseat.pc requires libsystemd, but
+      # libseat-dev does not depend on it, so pkg-config fails without it.
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -49,7 +51,7 @@ jobs:
             libwayland-dev wayland-protocols libdecor-0-dev \
             libegl-dev libgl-dev libgles-dev \
             libdbus-1-dev libibus-1.0-dev libudev-dev \
-            libinput-dev libseat-dev
+            libinput-dev libseat-dev libsystemd-dev
 
       # Only the static library is installed, so the linker cannot pick a
       # shared libSDL3 by accident.
