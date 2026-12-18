@@ -36,9 +36,10 @@ type Terminal interface {
 	TakeTitle() (string, bool)
 	TakeBell() bool
 	TakeAttention() bool
-	// TakeClipboard returns text another client of the same session
-	// copied, once (decision 11).
-	TakeClipboard() (string, bool)
+	// TakeClipboard returns text to put in the clipboard, or in the
+	// primary selection, once: what the program wrote with OSC 52, or
+	// what another client of the same session copied (decision 11).
+	TakeClipboard() (text string, primary, ok bool)
 	// PasswordInput reports whether the program seems to read a
 	// password.
 	PasswordInput() bool

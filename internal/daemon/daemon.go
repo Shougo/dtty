@@ -90,7 +90,7 @@ type Daemon struct {
 	imageGen  uint64
 	bitmapIDs map[*screen.Bitmap]uint64
 	nextID    uint64
-	clipboard *string
+	clipboard *wire.Clipboard
 
 	start                   time.Time
 	termDirty               bool
@@ -423,7 +423,7 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 	case ev.attach:
 		d.clients[c] = true
 		if d.clipboard != nil {
-			c.q.push(wire.Append(nil, &wire.Clipboard{Text: *d.clipboard}))
+			c.q.push(wire.Append(nil, d.clipboard))
 		}
 		return true // a snapshot from a fresh sync
 	case ev.gone:
@@ -510,8 +510,7 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 		c.inFlight = false
 		return false
 	case *wire.Clipboard:
-		text := m.Text
-		d.clipboard = &text
+		d.clipboard = m
 		b := wire.Append(nil, m)
 		for o := range d.clients {
 			if o != c {
@@ -567,6 +566,14 @@ func (d *Daemon) sync(now time.Time) {
 	}
 	if d.sess.TakeAttention() {
 		d.attnSeq++
+	}
+	// What the program copied (OSC 52) goes to every client.
+	if text, primary, ok := d.sess.TakeClipboard(); ok {
+		d.clipboard = &wire.Clipboard{Text: text, Primary: primary}
+		b := wire.Append(nil, d.clipboard)
+		for c := range d.clients {
+			c.q.push(b)
+		}
 	}
 	d.scr.PasswordInput = d.sess.PasswordInput()
 	if d.scr.ImageGen != d.imageGen {

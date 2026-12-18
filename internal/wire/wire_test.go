@@ -198,7 +198,7 @@ func msgGen(t *pbt.T) Msg {
 	case TypeExited:
 		return &Exited{}
 	case TypeClipboard:
-		return &Clipboard{s.Draw(t, "text")}
+		return &Clipboard{s.Draw(t, "text"), pbt.Bool().Draw(t, "primary")}
 	default:
 		t.Fatalf("no generator for type %d", typ)
 		return nil

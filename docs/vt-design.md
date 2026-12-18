@@ -230,7 +230,7 @@ To keep GBM + EGL cheap to add:
 
 | Feature | GUI | VT, stage 1 |
 | --- | --- | --- |
-| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select (and OSC 52, once dtty handles it) store into it; middle click and Shift+Insert paste from it. Lost on exit (decided; a file or copy/paste commands may come later) |
+| Clipboard | SDL clipboard and primary | dtty's own register: copy-on-select and OSC 52 writes store into it; middle click and Shift+Insert paste from it. Lost on exit (decided; a file or copy/paste commands may come later) |
 | Title, OSC 7501 status in the title | window title | not shown |
 | Bell, attention | `SDL_FlashWindow` | nothing (no visual effects) |
 | Open link | runs `link.command` (xdg-open) | off by default; works if the user sets a command |
@@ -540,7 +540,7 @@ Stage 1 (done in the code; not yet run on a real VT):
 - [x] VT switch keys (`XF86Switch_VT_n`)
 - [x] Pointer position, software pointer shapes, hide while typing
 - [x] Internal clipboard register
-- [ ] OSC 52 into the register: dtty does not handle OSC 52 yet, in the window either
+- [x] OSC 52 into the register: writes only, in the window and on the VT; reads are refused (decided 2026-12-18). In a session the daemon sends a write to every client
 - [x] KMS main loop (`poll` on seat, input, DRM and a wake pipe; timers)
 - [x] `cmd/dtty-kms` and the `[kms]` config table
 - [x] CI and release: libseat, libinput, xkbcommon; second binary

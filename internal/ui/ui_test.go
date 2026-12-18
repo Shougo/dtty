@@ -220,3 +220,19 @@ func TestQuit(t *testing.T) {
 		t.Errorf("quit took %v", d)
 	}
 }
+
+// TestOSC52 puts what the program writes with OSC 52 in the clipboard,
+// without a toast.
+func TestOSC52(t *testing.T) {
+	// "osc52 text" in base64.
+	u, f := start(t, Options{}, "sh", "-c", `printf '\033]52;c;b3NjNTIgdGV4dA==\007done'; sleep 0.3`)
+	run(t, u)
+	toast := u.Toast()
+	u.Close()
+	if f.clipboard[false] != "osc52 text" {
+		t.Errorf("clipboard %q", f.clipboard[false])
+	}
+	if toast != "" {
+		t.Errorf("toast %q", toast)
+	}
+}

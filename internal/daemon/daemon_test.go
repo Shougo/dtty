@@ -70,18 +70,19 @@ func (l testLog) Write(p []byte) (int, error) {
 // tclient is a client as a front end would be: it applies frames to its
 // screen and acknowledges them, unless it is holding back.
 type tclient struct {
-	t       testing.TB
-	conn    net.Conn
-	r       *wire.Reader
-	msgs    chan wire.Msg
-	scr     *screen.Screen
-	bitmaps map[uint64]*screen.Bitmap
-	frames  int
-	last    *wire.Frame
-	title   string
-	clip    string
-	exited  bool
-	replies []wire.Msg
+	t           testing.TB
+	conn        net.Conn
+	r           *wire.Reader
+	msgs        chan wire.Msg
+	scr         *screen.Screen
+	bitmaps     map[uint64]*screen.Bitmap
+	frames      int
+	last        *wire.Frame
+	title       string
+	clip        string
+	clipPrimary bool
+	exited      bool
+	replies     []wire.Msg
 	// hold stops acknowledging frames.
 	hold    bool
 	pending bool // a frame was not acknowledged
@@ -143,7 +144,7 @@ func (c *tclient) handle(m wire.Msg) {
 			wire.Write(c.conn, &wire.Ack{})
 		}
 	case *wire.Clipboard:
-		c.clip = m.Text
+		c.clip, c.clipPrimary = m.Text, m.Primary
 	case *wire.Exited:
 		c.exited = true
 	default:
@@ -428,5 +429,18 @@ func BenchmarkEchoLocal(b *testing.B) {
 		s.Unlock()
 		<-wake
 		s.TakeOutput()
+	}
+}
+
+// TestOSC52 sends what the program copies to every client.
+func TestOSC52(t *testing.T) {
+	path, _ := start(t, "sh", "-c", `read x; printf '\033]52;p;c2Vs\007'; exec cat`)
+	a := dial(t, path, version, wire.Size{Cols: 20, Rows: 5, CellW: 8, CellH: 16})
+	b := dial(t, path, version, wire.Size{Cols: 20, Rows: 5, CellW: 8, CellH: 16})
+	a.until("a attached", func() bool { return a.frames > 0 })
+	b.until("b attached", func() bool { return b.frames > 0 })
+	a.send(&wire.Text{Text: "\r"})
+	for _, c := range []*tclient{a, b} {
+		c.until("clipboard", func() bool { return c.clip == "sel" && c.clipPrimary })
 	}
 }

@@ -22,9 +22,8 @@ func (s *Session) TakeTitle() (string, bool) { return s.term.TakeTitle() }
 func (s *Session) TakeBell() bool            { return s.term.TakeBell() }
 func (s *Session) TakeAttention() bool       { return s.term.TakeAttention() }
 
-// TakeClipboard returns false: a session in this process has no other
-// clients.
-func (s *Session) TakeClipboard() (string, bool) { return "", false }
+// TakeClipboard returns what the program wrote with OSC 52.
+func (s *Session) TakeClipboard() (string, bool, bool) { return s.term.TakeClipboardWrite() }
 
 // send writes b to the program, after scrolling to the bottom when
 // scroll is set, and reports whether there was anything to send.

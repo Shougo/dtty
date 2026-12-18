@@ -35,7 +35,7 @@ type remote struct {
 		frames  []*wire.Frame
 		bitmaps map[uint64]*screen.Bitmap
 		replies []wire.Msg
-		clip    *string
+		clip    *wire.Clipboard
 		fed     bool
 		exited  bool
 	}
@@ -50,7 +50,7 @@ type remote struct {
 	titleNew         bool
 	bell, attention  bool
 	gen              uint64 // frames applied
-	clip             *string
+	clip             *wire.Clipboard
 
 	// grid is the terminal as the daemon sends it, at the active
 	// client's size; the UI's screen shows a view of it (view.go).
@@ -124,8 +124,7 @@ func (r *remote) read(br *wire.Reader) {
 		case *wire.Frame:
 			r.in.frames = append(r.in.frames, m)
 		case *wire.Clipboard:
-			text := m.Text
-			r.in.clip = &text
+			r.in.clip = m
 		case *wire.Exited:
 			r.in.exited, exited = true, true
 		case *wire.Selected, *wire.Selection, *wire.Link:
@@ -274,13 +273,13 @@ func (r *remote) TakeAttention() bool {
 	return a
 }
 
-func (r *remote) TakeClipboard() (string, bool) {
+func (r *remote) TakeClipboard() (string, bool, bool) {
 	if r.clip == nil {
-		return "", false
+		return "", false, false
 	}
-	t := *r.clip
+	c := r.clip
 	r.clip = nil
-	return t, true
+	return c.Text, c.Primary, true
 }
 
 func (r *remote) PasswordInput() bool { return r.passwordInput }

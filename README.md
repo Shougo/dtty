@@ -307,7 +307,7 @@ What differs from the window:
 | | dtty | dtty-kms |
 | --- | --- | --- |
 | Size | window size | the display's mode, fixed |
-| Clipboard | the desktop's clipboard and primary selection | one register of dtty-kms's own, lost on exit; selections, Ctrl+Shift+C/V, Shift+Insert and the middle click use it |
+| Clipboard | the desktop's clipboard and primary selection | one register of dtty-kms's own, lost on exit; selections, Ctrl+Shift+C/V, Shift+Insert, the middle click and OSC 52 use it |
 | Input method | Fcitx 5, IBus | none (Compose and dead keys work) |
 | Title, OSC 7501 status, bell | window title, urgency | not shown |
 | Links | `link.command` (`xdg-open`) | opened only if `link.command` is set in the file |
@@ -369,6 +369,15 @@ protocol are not supported.
   the text, z < 0 below the text, z < -1073741824 also below cells that
   have their own background color.
 - Animated images play.
+
+## Clipboard from programs (OSC 52)
+
+A program can put text in the clipboard with OSC 52 (Neovim's
+`clipboard-osc52` provider, tmux's `set-clipboard`), also over ssh.
+dtty takes these writes, as `c` for the clipboard and `p` for the
+primary selection, without a toast. Reads (`52;c;?`) are refused: no
+program learns what the clipboard holds. In a session, a write goes to
+every client.
 
 ## Program status (OSC 7501)
 

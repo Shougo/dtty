@@ -72,6 +72,7 @@ type Terminal struct {
 
 	titleChanged bool
 	bell         bool
+	clip         *clipWrite
 
 	// status are the OSC 7501 program status records (see status.go);
 	// statusChanged is set when they change, attention when a program
@@ -107,6 +108,7 @@ func New(opt Options) (*Terminal, error) {
 		}),
 		ghostty.WithTitleChanged(func(*ghostty.Terminal) { vt.titleChanged = true }),
 		ghostty.WithBell(func(*ghostty.Terminal) { vt.bell = true }),
+		ghostty.WithClipboardWrite(vt.clipboardWrite),
 		ghostty.WithXtversion(func(*ghostty.Terminal) string { return "dtty" }),
 		ghostty.WithProgramStatus(vt.programStatus),
 		ghostty.WithSemanticPrompt(vt.semanticPrompt),

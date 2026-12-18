@@ -668,8 +668,9 @@ func (u *UI) TerminalChanged() {
 		changed = true
 	}
 	u.updateTitle()
-	if text, ok := u.t.TakeClipboard(); ok {
-		u.p.SetClipboard(text, false)
+	// No toast: the user did not copy (decided 2026-12-10).
+	if text, primary, ok := u.t.TakeClipboard(); ok {
+		u.p.SetClipboard(text, primary)
 	}
 	// A bell, or a program that started waiting for the user (OSC 7501
 	// blocked, done or error), asks the window manager for attention.

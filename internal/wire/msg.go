@@ -462,12 +462,23 @@ func (*Exited) Type() Type { return TypeExited }
 
 // Clipboard is the text last copied. A client sends it when it copies;
 // the daemon keeps it and sends it to the other clients, so that a VT
-// can paste what a window copied (decision 11).
-type Clipboard struct{ Text string }
+// can paste what a window copied (decision 11). The daemon also sends
+// what the program copied with OSC 52 to every client. Primary is for
+// the primary selection rather than the clipboard.
+type Clipboard struct {
+	Text    string
+	Primary bool
+}
 
-func (*Clipboard) Type() Type       { return TypeClipboard }
-func (m *Clipboard) put(e *encoder) { e.str(m.Text) }
-func (m *Clipboard) get(d *decoder) { m.Text = d.str() }
+func (*Clipboard) Type() Type { return TypeClipboard }
+func (m *Clipboard) put(e *encoder) {
+	e.str(m.Text)
+	e.bool(m.Primary)
+}
+func (m *Clipboard) get(d *decoder) {
+	m.Text = d.str()
+	m.Primary = d.bool()
+}
 
 func (d *decoder) id() uint32 {
 	v := d.uvarint()
