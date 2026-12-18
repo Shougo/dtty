@@ -23,6 +23,7 @@ func TestIoctlSizes(t *testing.T) {
 		{"MODE_ADDFB", ioctlAddFB, unsafe.Sizeof(fbCmd{})},
 		{"MODE_RMFB", ioctlRmFB, unsafe.Sizeof(uint32(0))},
 		{"MODE_PAGE_FLIP", ioctlPageFlip, unsafe.Sizeof(pageFlip{})},
+		{"MODE_CURSOR", ioctlCursor, unsafe.Sizeof(modeCursor{})},
 		{"MODE_DIRTYFB", ioctlDirtyFB, unsafe.Sizeof(fbDirty{})},
 		{"MODE_CREATE_DUMB", ioctlCreateDumb, unsafe.Sizeof(createDumb{})},
 		{"MODE_MAP_DUMB", ioctlMapDumb, unsafe.Sizeof(mapDumb{})},

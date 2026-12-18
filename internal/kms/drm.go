@@ -29,6 +29,7 @@ const (
 	ioctlCreateDumb    = 0xc02064b2
 	ioctlMapDumb       = 0xc01064b3
 	ioctlDestroyDumb   = 0xc00464b4
+	ioctlCursor        = 0xc01c64a3
 	capDumbBuffer      = 1
 	eventFlipComplete  = 2
 	pageFlipEvent      = 1
@@ -377,6 +378,7 @@ func (d *Device) SetCRTC(crtc, fb, conn uint32, m Mode) error {
 	if err != nil {
 		return fmt.Errorf("kms: set CRTC: %w", err)
 	}
+	d.hideCursor(crtc)
 	return nil
 }
 
@@ -456,4 +458,25 @@ func DPI(px, mm int) float64 {
 		return 96
 	}
 	return d
+}
+
+// modeCursor is struct drm_mode_cursor.
+type modeCursor struct {
+	flags, crtcID uint32
+	x, y          int32
+	width, height uint32
+	handle        uint32
+}
+
+// cursorBO is DRM_MODE_CURSOR_BO: set the cursor's image.
+const cursorBO = 0x01
+
+// hideCursor turns off the hardware cursor of a CRTC. A mode set leaves
+// the cursor as it was, so the pointer of the compositor that had the
+// display before (as on the VT dtty-kms was switched from) would stay
+// on the screen, frozen, beside the one dtty-kms draws. A driver
+// without a hardware cursor fails, and there is nothing to hide then.
+func (d *Device) hideCursor(crtc uint32) {
+	c := modeCursor{flags: cursorBO, crtcID: crtc}
+	ioctl(d.fd, ioctlCursor, unsafe.Pointer(&c))
 }
