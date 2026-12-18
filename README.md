@@ -237,6 +237,7 @@ values in the file.
 | --- | --- |
 | Ctrl+Shift+V, Shift+Insert | paste the clipboard |
 | Ctrl+Shift+C | copy the selection to the clipboard ("Copied to clipboard" is shown) |
+| Ctrl+Shift+Q | with `-session`: detach (the program goes on); without, sent to the program as any key |
 | Left drag | select (copied to the primary selection, see `copy_on_select`) |
 | Double / triple click | select a word / a line |
 | Ctrl+Alt+left drag | select a rectangle |
@@ -338,7 +339,8 @@ dtty -sessions              # the sessions running
   `$XDG_RUNTIME_DIR/dtty/NAME.sock` and its errors in `NAME.log` beside
   it. `-e`, `-config` and `-term` count only then; the program's
   environment is the one of the client that started it.
-- Closing a window or ending dtty-kms detaches. The daemon ends with its
+- Closing a window or pressing Ctrl+Shift+Q detaches (the only way
+  for dtty-kms, short of a signal). The daemon ends with its
   program, and so do the clients still attached. To end it from outside,
   send it SIGTERM.
 - Any number of clients can attach. The terminal has the size of the

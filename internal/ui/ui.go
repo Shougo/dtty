@@ -147,8 +147,11 @@ type UI struct {
 	opt Options
 	p   Platform
 	// t is the program and its terminal.
-	t   Terminal
-	scr *screen.Screen
+	t Terminal
+	// session is set when t is a session daemon's terminal; detach is
+	// set by Ctrl+Shift+Q then, to leave the session running and exit.
+	session, detach bool
+	scr             *screen.Screen
 	// env is the environment for programs dtty starts (links).
 	env []string
 
@@ -229,6 +232,7 @@ func New(opt Options, h Hooks) (*UI, error) {
 			return nil, err
 		}
 		u.t = r
+		u.session = true
 		u.Mark("session attached")
 	} else {
 		so := SessionOptions(opt, h.Env)
@@ -607,6 +611,9 @@ func (u *UI) drain(ev Event) (present, closed bool) {
 			}
 			if u.p.Handle(ev) {
 				present = true
+			}
+			if u.detach {
+				return false, true
 			}
 		}
 		var got bool

@@ -96,6 +96,12 @@ func (u *UI) KeyDown(k KeyPress) bool {
 		u.copySelection(false, true)
 		u.suppressText = true
 		return u.toast != ""
+	case ctrlShift && k.Unshifted == 'q' && u.session:
+		// Detach from the session: the program goes on in the daemon.
+		// Without a session the key reaches the program as usual.
+		u.detach = true
+		u.suppressText = true
+		return false
 	case shift && !chord && k.Special == KeyPageUp:
 		u.scrollBy(-u.scr.Height / 2)
 		return true

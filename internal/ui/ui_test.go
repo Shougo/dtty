@@ -236,3 +236,17 @@ func TestOSC52(t *testing.T) {
 		t.Errorf("toast %q", toast)
 	}
 }
+
+// Without a session, Ctrl+Shift+Q does not end dtty: Run returns only
+// when the program exits.
+func TestCtrlShiftQWithoutSession(t *testing.T) {
+	u, f := start(t, Options{}, "sh", "-c", `sleep 0.3; printf done; sleep 0.3`)
+	f.events <- func(u *UI) bool { return u.KeyDown(ctrlShiftQ) }
+	run(t, u)
+	text := screenText(u)
+	detached := u.detach
+	u.Close()
+	if detached || !strings.Contains(text, "done") {
+		t.Errorf("detached %v, screen:\n%s", detached, text)
+	}
+}

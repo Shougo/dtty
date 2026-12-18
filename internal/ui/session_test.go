@@ -141,6 +141,9 @@ func shows(s string) func(u *UI) bool {
 	return func(u *UI) bool { return strings.Contains(screenText(u), s) }
 }
 
+var ctrlShiftQ = KeyPress{Mods: vt.ModCtrl | vt.ModShift, Unshifted: 'q', Known: true,
+	Event: vt.KeyEvent{Key: ghostty.KeyQ, Mods: vt.ModCtrl | vt.ModShift, Unshifted: 'q'}}
+
 // typeText types text key by key, as the platforms deliver it.
 func (c *client) typeText(text string) {
 	for _, r := range text {
@@ -210,8 +213,8 @@ func TestSessionDetachAndExit(t *testing.T) {
 	path, done := startDaemon(t, "sh", "-c", `printf 'one\r\n'; read x; printf 'bye'; sleep 0.2`)
 	a := attach(t, path, 40, 10)
 	a.until("one in a", shows("one"))
-	// a goes away: the program does not notice.
-	a.f.events <- quitEvent{}
+	// a detaches with Ctrl+Shift+Q: the program does not notice.
+	a.f.events <- func(u *UI) bool { return u.KeyDown(ctrlShiftQ) }
 	if err := <-a.done; err != nil {
 		t.Fatal(err)
 	}

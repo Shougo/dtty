@@ -464,8 +464,8 @@ session.
   daemon's image id and generation); placements refer to ids. A client
   drops bitmaps no placement uses (as `glview` does with textures).
   A 1920x1080 RGBA image is 8 MB: sent once, then free.
-- **Detach**: closing a client's window or `dtty-kms` exiting detaches
-  it; the program goes on (decision 10).
+- **Detach**: closing a client's window, `dtty-kms` exiting, or
+  Ctrl+Shift+Q in either detaches it; the program goes on (decision 10).
 - **Program exit**: the daemon sends "exited" to every client, which
   exit, and the daemon exits and removes its socket.
 
@@ -579,6 +579,6 @@ Decided on 2026-12-18 (the recommended options):
 | # | Question | Decision |
 | --- | --- | --- |
 | 9 | Wire format | hand-written binary (4.8) |
-| 10 | Closing a client's window with `-session` | detaches; the program goes on, `exit` in the shell ends it |
+| 10 | Closing a client's window with `-session` | detaches; the program goes on, `exit` in the shell ends it. Ctrl+Shift+Q detaches too, in dtty and dtty-kms (which has no window to close) |
 | 11 | Clipboard between clients | the daemon also keeps the last copy; the VT pastes from it (copy in ntw, paste on the VT) |
 | 12 | Sessions and logout of ntw | follow logind (`KillUserProcesses`); a `systemd-run --user` scope can come later |
