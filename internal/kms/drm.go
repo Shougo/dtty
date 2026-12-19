@@ -385,7 +385,9 @@ func (d *Device) SetCRTC(crtc, fb, conn uint32, m Mode) error {
 // PageFlip shows fb on crtc at the next vertical blank. Events reports
 // when it is done.
 func (d *Device) PageFlip(crtc, fb uint32) error {
-	p := pageFlip{crtcID: crtc, fbID: fb, flags: pageFlipEvent}
+	// The event carries the CRTC back (user_data), so that a flip on
+	// one display can be told from a flip on another.
+	p := pageFlip{crtcID: crtc, fbID: fb, flags: pageFlipEvent, userData: uint64(crtc)}
 	if err := ioctl(d.fd, ioctlPageFlip, unsafe.Pointer(&p)); err != nil {
 		return fmt.Errorf("kms: page flip: %w", err)
 	}
@@ -415,31 +417,33 @@ func (d *Device) DirtyFB(fb uint32, rs []image.Rectangle) error {
 	return err
 }
 
-// Events reads the device's pending events and returns how many page
-// flips completed. The fd is read when poll says it is readable.
-func (d *Device) Events() (flips int, err error) {
+// Events reads the device's pending events and returns the CRTCs whose
+// page flips completed. The fd is read when poll says it is readable.
+func (d *Device) Events() (flips []uint32, err error) {
 	var buf [1024]byte
 	n, err := syscall.Read(d.fd, buf[:])
 	if err != nil {
 		if err == syscall.EAGAIN || err == syscall.EINTR {
-			return 0, nil
+			return nil, nil
 		}
-		return 0, err
+		return nil, err
 	}
 	return parseEvents(buf[:n]), nil
 }
 
-// parseEvents counts the page-flip events in what the DRM fd gave: a
-// sequence of struct drm_event headers (type, length) and bodies.
-func parseEvents(b []byte) (flips int) {
+// parseEvents returns the CRTCs of the page-flip events in what the DRM
+// fd gave: a sequence of struct drm_event headers (type, length) and
+// bodies. A flip event is struct drm_event_vblank, whose user_data
+// (bytes 8 to 16) is the CRTC that PageFlip put there.
+func parseEvents(b []byte) (flips []uint32) {
 	for len(b) >= 8 {
 		typ := *(*uint32)(unsafe.Pointer(&b[0]))
 		n := int(*(*uint32)(unsafe.Pointer(&b[4])))
 		if n < 8 || n > len(b) {
 			break
 		}
-		if typ == eventFlipComplete {
-			flips++
+		if typ == eventFlipComplete && n >= 16 {
+			flips = append(flips, uint32(*(*uint64)(unsafe.Pointer(&b[8]))))
 		}
 		b = b[n:]
 	}

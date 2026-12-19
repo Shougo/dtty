@@ -2,6 +2,7 @@ package kms
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 	"unsafe"
 )
@@ -60,24 +61,27 @@ func TestConnectorName(t *testing.T) {
 }
 
 func TestParseEvents(t *testing.T) {
-	ev := func(typ uint32, n int) []byte {
+	ev := func(typ uint32, n int, crtc uint64) []byte {
 		b := make([]byte, n)
 		binary.NativeEndian.PutUint32(b[0:], typ)
 		binary.NativeEndian.PutUint32(b[4:], uint32(n))
+		if n >= 16 {
+			binary.NativeEndian.PutUint64(b[8:], crtc)
+		}
 		return b
 	}
 	var b []byte
-	b = append(b, ev(eventFlipComplete, 32)...)
-	b = append(b, ev(1, 32)...) // a vblank event
-	b = append(b, ev(eventFlipComplete, 32)...)
+	b = append(b, ev(eventFlipComplete, 32, 40)...)
+	b = append(b, ev(1, 32, 99)...) // a vblank event
+	b = append(b, ev(eventFlipComplete, 32, 41)...)
 	b = append(b, 1, 2, 3) // a cut-off header
-	if n := parseEvents(b); n != 2 {
-		t.Fatalf("parseEvents = %d, want 2", n)
+	if got := parseEvents(b); !slices.Equal(got, []uint32{40, 41}) {
+		t.Fatalf("parseEvents = %v, want [40 41]", got)
 	}
-	bad := ev(eventFlipComplete, 8)
+	bad := ev(eventFlipComplete, 8, 0)
 	binary.NativeEndian.PutUint32(bad[4:], 4) // shorter than its header
-	if n := parseEvents(bad); n != 0 {
-		t.Fatalf("event with a bad length counted: %d", n)
+	if got := parseEvents(bad); len(got) != 0 {
+		t.Fatalf("event with a bad length counted: %v", got)
 	}
 }
 

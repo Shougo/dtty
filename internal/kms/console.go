@@ -357,7 +357,7 @@ func (c *Console) read(ms int) {
 		}
 	}
 	if fds[3].revents != 0 {
-		if n, err := c.dev.Events(); err == nil && n > 0 {
+		if n, err := c.dev.Events(); err == nil && len(n) > 0 {
 			c.queue = append(c.queue, event{typ: evFlip})
 		}
 	}

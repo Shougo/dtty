@@ -126,3 +126,44 @@ func TestHotplugMonitor(t *testing.T) {
 		t.Error("a hotplug with no event")
 	}
 }
+
+func TestChooseAll(t *testing.T) {
+	res := hotplugRes()
+	ts := ChooseAll(res)
+	// The built-in panel first, though the device lists it second; each
+	// display with a CRTC of its own (HDMI keeps the one it has).
+	if len(ts) != 2 || ts[0].Connector.Name != "eDP-1" || ts[1].Connector.Name != "HDMI-A-1" {
+		t.Fatalf("targets %+v", ts)
+	}
+	if ts[0].CRTC != 41 || ts[1].CRTC != 40 {
+		t.Fatalf("CRTCs %d %d, want 41 40", ts[0].CRTC, ts[1].CRTC)
+	}
+
+	// One CRTC for two displays: the second is left out.
+	res.CRTCs = res.CRTCs[:1]
+	res.Encoders[0].PossibleCRTCs, res.Encoders[1].PossibleCRTCs = 1, 1
+	if ts := ChooseAll(res); len(ts) != 1 {
+		t.Fatalf("one CRTC gave %d targets", len(ts))
+	}
+
+	// Nothing connected: none.
+	res = hotplugRes()
+	for i := range res.Connectors {
+		res.Connectors[i].Connected = false
+	}
+	if ts := ChooseAll(res); len(ts) != 0 {
+		t.Fatalf("no display gave %d targets", len(ts))
+	}
+}
+
+func TestChooseOnTaken(t *testing.T) {
+	res := hotplugRes()
+	// HDMI's CRTC belongs to another display of dtty: it gets the other.
+	got, err := chooseOn(res, &res.Connectors[0], map[uint32]bool{40: true})
+	if err != nil || got.CRTC != 41 {
+		t.Fatalf("CRTC %d err %v, want 41", got.CRTC, err)
+	}
+	if _, err := chooseOn(res, &res.Connectors[0], map[uint32]bool{40: true, 41: true}); err == nil {
+		t.Fatal("chose a CRTC with every one taken")
+	}
+}
