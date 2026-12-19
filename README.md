@@ -283,6 +283,7 @@ table:
 ```toml
 [kms]
 output = ""          # connector, as "HDMI-A-1"; "" for the first connected
+displays = "one"     # or "each": a terminal of its own on each display
 dpi = 0              # 0: from the display's physical size (96 if unknown)
 xkb_layout = "us"    # also xkb_rules, xkb_model, xkb_variant, xkb_options
 repeat_delay = 600   # ms before a held key repeats
@@ -306,7 +307,8 @@ dpi = 96             # over kms.dpi for this display only
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `kms.output` | first connected | the display to use; other displays are left alone |
+| `kms.output` | first connected | the display to use; other displays are left alone. With `displays = "each"`, the display that has the keyboard focus at start |
+| `kms.displays` | `"one"` | `"each"` shows a terminal of its own on each display (see below) |
 | `kms.dpi` | from the display | pixel density for `font.size`; `-dpi` overrides it |
 | `kms.display."NAME".dpi` | `kms.dpi` | pixel density of one display; a table for a display that is not connected is ignored; `-dpi` overrides it too |
 | `kms.xkb_*` | xkbcommon's defaults (`XKB_DEFAULT_LAYOUT` and so on) | keyboard layout, as `setxkbmap` names it |
@@ -325,6 +327,27 @@ What differs from the window:
 | Links | `link.command` (`xdg-open`) | opened only if `link.command` is set in the file |
 | Mouse pointer | the desktop's | drawn by dtty-kms: an arrow, an I-beam over text, a blue arrow over a link |
 | Options | | `-output`, `-dpi`; no `-geometry` or `-class`; `-session` and `-sessions` as dtty |
+
+### A terminal on each display
+
+With `displays = "each"`, dtty-kms starts a terminal on every connected
+display, each with its own program, grid and fonts at that display's
+density. One keyboard and one mouse serve them all:
+
+| | |
+| --- | --- |
+| Keys | go to the display with the keyboard focus, at first `kms.output` or the built-in panel |
+| Ctrl+Shift+Right, Ctrl+Shift+Left | move the focus to the next or previous display; programs do not see these keys |
+| Mouse | the displays are side by side, the built-in panel on the left, others to its right in connector order; the pointer moves across them. A click on a display without the focus moves the focus there and goes no further. The wheel scrolls the display under the pointer |
+| Focus | the displays without it draw a hollow cursor; programs that ask for focus events (Neovim) get them |
+| A program exits | its display shows the text console again; dtty-kms exits with the last one |
+| A display is unplugged | its program goes on unseen and comes back on that connector when a display is plugged in again; a display on another connector gets a new terminal |
+| Clipboard | one register for every display |
+| `-session NAME` | only the display focused at start attaches to the session; the others start `command` |
+| Ctrl+Alt+F1..F12 | switch every display to the other VT at once (a VT belongs to the whole seat) |
+
+Displays on a second graphics card are not used: dtty-kms takes the
+first card that has a connected display.
 
 ## Sessions
 

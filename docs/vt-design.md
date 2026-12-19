@@ -586,7 +586,7 @@ Decided on 2026-12-18 (the recommended options):
 
 ## 7. Stage 3: a terminal on each display
 
-Status: designed, no code. Written 2026-12-19 against `main` at
+Status: implemented 2026-12-19, not yet run on a real VT. Written 2026-12-19 against `main` at
 aa8b5c0. Questions 13 to 19 are decided (2026-12-19, 7.9).
 
 Goal: on a machine with several displays (a laptop with a monitor
@@ -812,22 +812,39 @@ shown. This is not a choice.
 - Several people at once (vtium's stations, closed policy).
 - Spanning one terminal over two displays (vtium ADR-1404).
 
-### 7.8 Work items, if decided
+### 7.8 Work items
 
-1. `chooseCRTC` for several connectors (no CRTC twice); tests with
-   fake resources.
-2. Flip events routed by CRTC (`user_data`); tests in `parseEvents`.
-3. The head type: target, output, `ui.UI`, session, font set; the
-   per-head platform for `ui.Run` (L1); the console thread routes
-   events. Seat disable waits for every head.
-4. Focus: keys (14), hollow cursor on the others (16), pointer layout
-   and click (13).
-5. Program exit per head (15); hotplug per head (17).
-6. `[kms] displays` and the docs; README. (`[kms.display."NAME"] dpi`
-   of question 18 is done, for the one display of today too.)
-7. Tests: two fake displays in `console_test.go` (input reaches only the
-   focused head, the focus key, a head ending, unplug and plug back).
-   By hand: a laptop with a monitor.
+- [x] Pixel density per display, `[kms.display."NAME"] dpi` (18), for the
+  one display of today too
+- [x] `ChooseAll` and `Layout`: a target on each connected display, no
+  CRTC twice, the built-in panel first; tests with fake resources
+- [x] Flip events carry their CRTC in `user_data`; `Events` returns them
+- [x] `internal/kms/head.go`: a head is a `ui.Platform` with its own target,
+  output, fonts and UI, running `ui.Run` in a goroutine (L1); the console
+  thread keeps seat, libinput, DRM events, udev and key repeat, and
+  sends each head its events on a channel. With `displays = "one"` there
+  is one head, as before
+- [x] Seat disable: every head acknowledges (or 500 ms pass) before
+  `libseat_disable_seat`
+- [x] Focus (13, 14, 16): Ctrl+Shift+Left/Right, a click on another
+  display (taken with its release), the wheel to the display under the
+  pointer, a press grabs the pointer to its head until the release,
+  `ui.Focus` (hollow cursor, focus events)
+- [x] Program exit (15): the head restores its CRTC and ends; the focus
+  moves on; dtty-kms exits with the last head
+- [x] Hotplug (17): a head whose display goes waits unseen and comes
+  back on its connector; a new connector gets a new head
+- [x] `[kms] displays`; README "A terminal on each display"
+- [x] Tests (`console_test.go`, `hotplug_test.go`): keys to the focused
+  head only, the focus keys and their releases, the pointer across two
+  displays, a click that moves the focus, a drag held on its display,
+  the wheel, unplug and plug back, a new connector, a head whose program
+  exits, flips routed by CRTC, seat disable waits for the head
+- [ ] On a real VT: a laptop with a monitor (test plan)
+
+Not measured: the extra hop of input from the console thread to a
+head's goroutine (a channel send and a goroutine wake [assumed: a few
+microseconds]).
 
 ### 7.9 Decisions
 

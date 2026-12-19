@@ -172,8 +172,12 @@ type Link struct {
 // the window does not need.
 type KMS struct {
 	// Output is the connector to use, as HDMI-A-1; "" for the first
-	// connected one.
+	// connected one. With Displays "each", the display that has the
+	// keyboard focus at start.
 	Output string
+	// Displays is "one": a terminal on one display; or "each": a
+	// terminal of its own on each display.
+	Displays string
 	// DPI overrides the display's pixel density, computed from its
 	// physical size; 0 to compute it.
 	DPI float64
@@ -286,7 +290,7 @@ func Default() Config {
 			Command: []string{"xdg-open"},
 		},
 		// xkb's defaults, as X and most Wayland compositors use.
-		KMS: KMS{RepeatDelay: 600, RepeatRate: 25},
+		KMS: KMS{Displays: "one", RepeatDelay: 600, RepeatRate: 25},
 	}
 }
 
@@ -355,6 +359,7 @@ type file struct {
 	} `toml:"link"`
 	KMS struct {
 		Output      *string  `toml:"output"`
+		Displays    *string  `toml:"displays"`
 		DPI         *float64 `toml:"dpi"`
 		XKBRules    *string  `toml:"xkb_rules"`
 		XKBModel    *string  `toml:"xkb_model"`
@@ -546,6 +551,14 @@ func parseKMS(k *KMS, f *file) error {
 	} {
 		if s.in != nil {
 			*s.out = *s.in
+		}
+	}
+	if f.KMS.Displays != nil {
+		switch *f.KMS.Displays {
+		case "one", "each":
+			k.Displays = *f.KMS.Displays
+		default:
+			return errors.New(`kms.displays: must be "one" or "each"`)
 		}
 	}
 	if f.KMS.DPI != nil {

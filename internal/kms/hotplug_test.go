@@ -76,29 +76,33 @@ func TestRechooseNamed(t *testing.T) {
 // TestMoveTo: after the display goes away, the next frame is a mode
 // set on the new connector and the grid fits its size.
 func TestMoveTo(t *testing.T) {
-	c, d := console(t, "sh", "-c", "sleep 5")
+	c, d := testConsole(t, "one")
 	res := hotplugRes()
-	c.target, _ = Choose(res, "HDMI-A-1")
+	ts, _ := c.targets(res) // HDMI-A-1
 	var made []string
 	c.newOutput = func(w, h int) (Output, error) {
 		made = append(made, itoa(w)+"x"+itoa(h))
 		return &fakeOutput{}, nil
 	}
-	c.opt.DPI = 96 // fonts unchanged
+	c.startHeads(ts)
+	h := c.heads[0]
+	startUI(t, h, "sh", "-c", "sleep 5")
+	made = nil
 	res.Connectors[0].Connected = false
-	if !c.rechoose(res) {
+	c.reconcile(res)
+	if !pump(h) {
 		t.Fatal("no frame asked for")
 	}
-	if c.target.Connector.Name != "eDP-1" || strings.Join(made, ",") != "1280x720" {
-		t.Fatalf("target %s, outputs %v", c.target.Connector.Name, made)
+	if h.target.Connector.Name != "eDP-1" || strings.Join(made, ",") != "1280x720" {
+		t.Fatalf("target %s, outputs %v", h.target.Connector.Name, made)
 	}
-	if w, h := c.u.PixelSize(); w != 1280 || h != 720 {
-		t.Errorf("UI size %dx%d", w, h)
+	if w, ht := h.u.PixelSize(); w != 1280 || ht != 720 {
+		t.Errorf("UI size %dx%d", w, ht)
 	}
 	d.calls = nil
-	c.Present()
-	if len(d.calls) != 1 || d.calls[0] != "modeset" {
-		t.Errorf("calls %v, want a mode set", d.calls)
+	h.Present()
+	if len(d.calls) != 1 || d.calls[0] != "modeset 41" {
+		t.Errorf("calls %v, want a mode set on CRTC 41", d.calls)
 	}
 }
 

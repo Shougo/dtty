@@ -77,9 +77,10 @@ func main() {
 	}
 
 	opt := kms.Options{
-		Options: cli.UIOptions(cfg, start),
-		Output:  cfg.KMS.Output,
-		DPI:     cfg.KMS.DPI,
+		Options:  cli.UIOptions(cfg, start),
+		Output:   cfg.KMS.Output,
+		Displays: cfg.KMS.Displays,
+		DPI:      cfg.KMS.DPI,
 		Keymap: xkb.Names{
 			Rules: cfg.KMS.XKBRules, Model: cfg.KMS.XKBModel,
 			Layout: cfg.KMS.XKBLayout, Variant: cfg.KMS.XKBVariant,

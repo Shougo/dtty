@@ -270,6 +270,8 @@ const (
 	SymInsert   = C.XKB_KEY_Insert
 	SymPageUp   = C.XKB_KEY_Prior
 	SymPageDown = C.XKB_KEY_Next
+	SymLeft     = C.XKB_KEY_Left
+	SymRight    = C.XKB_KEY_Right
 )
 
 // SymName returns the name of a keysym, as "XF86Switch_VT_2", for
