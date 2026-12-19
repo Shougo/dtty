@@ -6,7 +6,8 @@ CPU drawing for now with room for other outputs later (3.3), a
 separate `dtty-kms` binary (3.8), no IME on the VT (3.4), an internal
 clipboard register on the VT (3.5). For stage 2: the last client to
 type owns the size, viewport and selection are shared, one daemon per
-session started on demand (6).
+session started on demand (6). Stage 3, a terminal on each display,
+is a proposal (7).
 
 Goal: run dtty on a Linux virtual console (`/dev/ttyN`, no X11 or
 Wayland), drawing with KMS, and later let "dtty on ntw" and "dtty on
@@ -582,3 +583,228 @@ Decided on 2026-12-18 (the recommended options):
 | 10 | Closing a client's window with `-session` | detaches; the program goes on, `exit` in the shell ends it. Ctrl+Shift+Q detaches too, in dtty and dtty-kms (which has no window to close) |
 | 11 | Clipboard between clients | the daemon also keeps the last copy; the VT pastes from it (copy in ntw, paste on the VT) |
 | 12 | Sessions and logout of ntw | follow logind (`KillUserProcesses`); a `systemd-run --user` scope can come later |
+
+## 7. Stage 3 (proposal): a terminal on each display
+
+Status: proposal, no code. Written 2026-12-19 against `main` at
+aa8b5c0. Questions 13 to 19 are open.
+
+Goal: on a machine with several displays (a laptop with a monitor
+plugged in), `dtty-kms` shows a separate terminal on each display, for
+one person at one keyboard and one mouse. Input goes to one terminal
+at a time, and the user moves that focus between displays. This is not
+a mirror (the same terminal on every display, left out on 2026-12-18,
+option A), and not vtium's stations (several people at one machine,
+each with their own keyboard).
+
+### 7.1 What vtium does
+
+vtium (Rust, kmscon fork, 32a8516) calls such a terminal a **head**:
+a terminal for one or more displays, with its own grid, font and
+consoles. Read in its docs (`docs/home/displays.md`,
+`docs/concepts/heads.md`, ADR-1401) [checked]:
+
+| vtium | What it means | Taken for dtty? |
+| --- | --- | --- |
+| One process drives every display, on one or more cards | Heads cannot be separate processes: one session owns the seat | yes, it is forced (7.2) |
+| Rules in `vtium.conf`, first match wins, place each display, keyboard and mouse in a head | needed for several people; for one person every input follows the focus | no: every input follows the focus |
+| A "roaming" keyboard types into the active head; Ctrl+Super+Up/Down makes the next or previous lit head active | the one-person case | yes, the idea; the keys are question 14 |
+| Each head shows a mark in its top-right corner for a few seconds when the active head moves, filled on the active one | | no, see question 16 |
+| A head on several displays sizes its grid for the smallest | mirroring | no (option A of 2026-12-18) |
+| `when-display-lost = keep` (default), `hangup`, `hangup 30s` | | the question of 17 |
+| Several consoles per head, Ctrl+Super+Left/Right | | no: tabs and splits are not wanted in dtty |
+| Ctrl+Alt+Fn switches the VT for every head at once | the VT belongs to the seat | the same, forced (7.6) |
+
+### 7.2 What changes in dtty-kms
+
+Today `kms.Console` is one `ui.Platform` for one `ui.UI`, and
+`ui.Run` owns the loop: it waits on the platform, coalesces output and
+presents [checked: `internal/ui/ui.go` `Run`, `internal/kms/console.go`].
+The seat, libinput, the DRM device and the udev monitor are opened
+once. With heads:
+
+```
+               kms.Console (one thread: seat, libinput, DRM fd, udev, key repeat)
+                 |   routes input to the focused head; flip events by CRTC
+       +---------+----------+
+       |                    |
+   head eDP-1           head HDMI-A-1         one per display
+   ui.UI + session      ui.UI + session       (own pty, terminal, grid)
+   font set, DPI        font set, DPI
+   dumb output, CRTC    dumb output, CRTC
+```
+
+| Part | Today | With heads |
+| --- | --- | --- |
+| Seat, libinput, xkb state, key repeat, udev | one | one, shared (one keyboard state: modifiers held on one display are held on the next) |
+| DRM device | first card that works | the same card; see 7.7 for a second card |
+| Target (connector, mode, CRTC) | one | one per head; `chooseCRTC` must not give two heads one CRTC |
+| Output (shadow + 2 dumb buffers) | one | one per head. Memory per head: 24 MB at 1080p, 96 MB at 4K (3 frames of 4 bytes a pixel) |
+| `ui.UI`, session (pty, program) | one | one per head |
+| Fonts | one set at the display's DPI | one set per head at its display's DPI (question 18) |
+| Clipboard register | one | one, shared by every head (one person; copy on one display, paste on another) |
+| Pointer | one position in the mode | one position, on the focused head or crossing displays (question 13) |
+
+#### 7.2.1 The loop
+
+`ui.Run` blocks in the platform's `Wait` and in its coalescing, so one
+thread cannot run two of them as it is.
+
+| | **L1. A goroutine per head** | L2. One thread steps every head |
+| --- | --- | --- |
+| How | The console thread keeps seat, libinput, DRM events and udev, and sends each head its events on a channel; each head runs `ui.Run` with a small platform whose `Wait` reads that channel and the head's wake pipe | `ui.Run` is split into a step and a deadline; the console polls every head's fds and calls the steps |
+| Changes in `ui` | none | the loop and the coalescing (`coalesce` waits inside) |
+| Two heads busy at once | each paints on its own core | one waits for the other's painting (about 4 ms a full 1080p repaint, 3.3) |
+| Risks | DRM ioctls (`PAGE_FLIP`, `DIRTYFB`, `SET_CRTC`) from several threads on one fd [assumed: the kernel locks them; to check]; disabling the seat must stop every head from presenting before it is acknowledged | a long frame on one head delays input on another |
+| Flip events | read by the console thread, routed by the `user_data` dtty gives `PAGE_FLIP` (or `crtc_id`, kernel 4.12+, `DRM_CAP_CRTC_IN_VBLANK_EVENT`) [checked: `drm.h`] | the same |
+
+Recommended: **L1**. It leaves the tested loop as it is, and it can be
+changed later without touching anything the user sees.
+
+Seat disable with L1: the console thread sets a flag every head reads
+before presenting, waits for the flips in flight (or a short time),
+then calls `libseat_disable_seat`. Enable: a mode set and a full
+repaint on every head, as now for one.
+
+### 7.3 Turning it on
+
+| Option | What starts | Today's single display | Pros | Cons |
+| --- | --- | --- | --- | --- |
+| **A. `[kms] displays = "one"` (default) or `"each"`** | `"one"`: as today. `"each"`: a head on every connected display | unchanged by default | no surprise for the rescue use; one key | one more key |
+| B. always one head per display | every connected display | changes: a plugged monitor gets a shell | nothing to set | a second shell nobody asked for; the hotplug rule of 2026-12-18 (option B) changes for everyone |
+| C. a list, `[kms] displays = ["eDP-1", "HDMI-A-1"]` | the listed ones, in order | unchanged by default | picks which displays | names change between machines and docks (DP-5, DP-6...) |
+
+Recommended: A, with C's list accepted later if needed. `-output`
+(`kms.output`) keeps its meaning with `"one"`; with `"each"` it names the
+display that has the focus at start.
+
+### 7.4 Questions to decide
+
+#### 13. Where the input goes, and the mouse
+
+| Option | Keyboard | Mouse pointer | Pros | Cons | Later change |
+| --- | --- | --- | --- | --- | --- |
+| A. Focus by key only | the focused head | stays inside the focused display | least code; no layout | the mouse cannot reach another display without the key | easy to grow into B |
+| **B. Pointer crosses displays, click focuses** | the focused head | moves across displays laid out left to right; a click on another display moves the focus there | works like a desktop; selection with the mouse on any display | a layout: order of displays (the built-in one first, others to its right, as ntw does [checked: ntw README]) or set by the user | |
+| C. Focus follows the pointer | the head under the pointer | as B | no click | a nudge of the mouse moves the typing elsewhere | |
+| D. Devices bound to heads (vtium's rules) | per keyboard | per mouse | several people | needs rules; not the one-person case | |
+
+Recommended: **B**. A click on a display that is not focused moves the
+focus there and is not passed to the program, as in most desktops;
+dragging a selection there starts after that click. Wheel events go to
+the head under the pointer without moving the focus [assumed: what
+most desktops do].
+
+#### 14. Keys that move the focus
+
+The keys are taken by dtty-kms before the program sees them, as
+Ctrl+Alt+Fn and Ctrl+Shift+Q already are.
+
+| Option | Next / previous | Taken from programs | Notes |
+| --- | --- | --- | --- |
+| **A. Ctrl+Shift+Right / Ctrl+Shift+Left** | Right / Left | Ctrl+Shift+arrows (some shells and editors select by word with them; Neovim has no default use [assumed]) | the same family as Ctrl+Shift+C/V/Q in dtty |
+| B. Ctrl+Super+Up / Down | Up / Down (vtium's keys) | Ctrl+Super chords (programs rarely see Super) | the user knows them if they use vtium |
+| C. Super+Left / Right | Right / Left | Super chords | ntw binds mod+Left/Right to the next tab [checked: ntw `examples/init`]; same move, other meaning |
+| D. Super+o | one key cycles | Super+o | cycles only; enough for two displays |
+| E. Configurable (`[kms] focus_next = "..."`) | any | what the user picks | dtty has no key-binding config yet; a parser for key names is new |
+
+Recommended: A, or B if the user prefers keys that never reach a
+program. With two displays, next and previous do the same thing.
+
+#### 15. A program that exits on one display
+
+| Option | What happens | Pros | Cons |
+| --- | --- | --- | --- |
+| **A. Close the head, show the text console** | that display goes back to what it showed before dtty-kms; dtty-kms exits with the last head | like closing a window | a display shows the text console while dtty-kms still runs |
+| B. Close the head, keep it black | that display stays black until dtty-kms exits | no text console behind dtty | a black display with nothing to do |
+| C. Start the program again | a new shell on that display | always a shell on each display | `exit` cannot end a display; a command that fails at once loops |
+| D. Exit dtty-kms | every head ends when any program exits | simplest | ending one shell ends the others |
+
+Recommended: A. The focus moves to the next head if the closed one had
+it.
+
+#### 16. Which display has the focus, on screen
+
+| Option | How | Pros | Cons |
+| --- | --- | --- | --- |
+| **A. The unfocused heads draw a hollow cursor** | `ui.Focus(false)`, as an unfocused window in ntw [checked: `ui.Focus`, glview hollow cursor] | already there; programs get focus in/out (DECSET 1004), so Neovim's FocusGained works | a hidden cursor (a program that hides it) shows nothing |
+| B. A plus a toast with the display's name on each move | the existing toast overlay | clear after the move | a toast is a visual effect; the user dislikes them |
+| C. A plus a mark in a corner (vtium) | new overlay | always visible | covers a cell; new drawing |
+
+Recommended: A.
+
+#### 17. A display that is unplugged, or plugged in
+
+With `displays = "one"` the rule of 2026-12-18 (option B, move to
+another display) stays. With `"each"`:
+
+| Option | Unplugged | Plugged in | Pros | Cons |
+| --- | --- | --- | --- | --- |
+| **A. Keep and wait** | the head keeps running unseen; it takes no input (the focus moves on) | a head waiting for that connector name comes back; otherwise a new head starts | nothing is lost when a cable slips or a dock is detached | a running program nobody sees, until the display returns |
+| B. End it | the head's program gets SIGHUP | a new head starts | nothing unseen runs | a slipped cable ends a Neovim with unsaved work |
+| C. Keep for a time, then end (vtium's `hangup 30s`) | as A, SIGHUP after the time | as A | a middle way | one more setting |
+| D. Move it onto a display left | the head replaces or stacks on another display | as A | nothing unseen | two heads on one display need a way to switch between them, which is the tab feature left out |
+
+Recommended: A. A waiting head comes back only on the same connector
+name, so another monitor in another dock starts fresh [assumed: names
+such as DP-5 can change between docks]. `-session` (stage 2) keeps
+programs across any of this, for work that matters.
+
+#### 18. Pixel density and fonts per display
+
+| Option | How | Pros | Cons |
+| --- | --- | --- | --- |
+| **A. Each head computes its DPI from its connector; `[kms] dpi` overrides all heads** | as today, per head | a point is the same physical size on every display | one override for displays of different density |
+| B. A per display: `[kms.display.HDMI-A-1] dpi = ..., font_size = ...` | new table | each display set by hand | names change between docks; more config |
+| C. One DPI for every head (the focused display's at start) | | same cell size in pixels everywhere | text is smaller or larger on a display of other density |
+
+Recommended: A now; B can be added later without changing A.
+
+#### 19. Where each head's program comes from
+
+| Option | How | Pros | Cons |
+| --- | --- | --- | --- |
+| **A. `command` everywhere, `-session` on the first** | every head runs `command` (or `-e`) on its own pty; `-session NAME` attaches the head focused at start, the others start `command` | simple; `-session` still means one session | only one head can be a session |
+| B. `-session` on every head | every head attaches the same session; the daemon letterboxes it | one setting | that is a mirror, left out on 2026-12-18 |
+| C. Per display | `[kms.display.NAME] command` or `session` | a fixed setup (Neovim on one, a shell on the other) | more config; names change between docks |
+
+Recommended: A. Not urgent: it matters only with `-session`.
+
+### 7.5 What stays the same
+
+- `ui`, `session`, the daemon and the wire format: no change (with L1).
+- The GUI `dtty`: no change.
+- `displays = "one"` behaves as v0.6.x, including hotplug option B.
+
+### 7.6 The VT and the seat
+
+The seat is one, so Ctrl+Alt+Fn switches every head away at once, and
+every head comes back together [checked: libseat enables and disables
+the whole seat]. A head cannot stay on screen while another VT is
+shown. This is not a choice.
+
+### 7.7 Not covered
+
+- A second graphics card (card0 and card1, as some laptops with two
+  GPUs wire HDMI to the discrete one [assumed]). dtty-kms opens the
+  first card that works [checked: `openDisplay`]. Displays on another
+  card would need a second `Device` from libseat and its own flip
+  events; the head structure allows it, but it is left for later.
+- Several people at once (vtium's stations, closed policy).
+- Spanning one terminal over two displays (vtium ADR-1404).
+
+### 7.8 Work items, if decided
+
+1. `chooseCRTC` for several connectors (no CRTC twice); tests with
+   fake resources.
+2. Flip events routed by CRTC (`user_data`); tests in `parseEvents`.
+3. The head type: target, output, `ui.UI`, session, font set; the
+   per-head platform for `ui.Run` (L1); the console thread routes
+   events. Seat disable waits for every head.
+4. Focus: keys (14), hollow cursor on the others (16), pointer layout
+   and click (13).
+5. Program exit per head (15); hotplug per head (17).
+6. `[kms] displays` and the docs; README.
+7. Tests: two fake displays in `console_test.go` (input reaches only the
+   focused head, the focus key, a head ending, unplug and plug back).
+   By hand: a laptop with a monitor.
