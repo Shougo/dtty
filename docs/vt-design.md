@@ -587,7 +587,8 @@ Decided on 2026-12-18 (the recommended options):
 ## 7. Stage 3 (proposal): a terminal on each display
 
 Status: proposal, no code. Written 2026-12-19 against `main` at
-aa8b5c0. Questions 13 to 19 are open.
+aa8b5c0. Question 18 is decided (2026-12-19); 13 to 17 and 19 are
+open.
 
 Goal: on a machine with several displays (a laptop with a monitor
 plugged in), `dtty-kms` shows a separate terminal on each display, for
@@ -758,7 +759,25 @@ programs across any of this, for work that matters.
 | B. A per display: `[kms.display.HDMI-A-1] dpi = ..., font_size = ...` | new table | each display set by hand | names change between docks; more config |
 | C. One DPI for every head (the focused display's at start) | | same cell size in pixels everywhere | text is smaller or larger on a display of other density |
 
-Recommended: A now; B can be added later without changing A.
+Decided (2026-12-19): **A with B's override per display.** Each head
+computes its DPI from its connector; a display can be given its own:
+
+```toml
+[kms]
+dpi = 120            # every display (optional)
+
+[kms.display."HDMI-A-1"]
+dpi = 96             # this display only
+```
+
+The order is: `[kms.display."NAME"] dpi`, then `[kms] dpi`, then the
+connector's physical size, then 96. A table for a connector that is
+not connected is ignored, without an error. The table is keyed by
+connector name only for now; the same table can later take other keys
+(a font size, `command` of question 19 C) and other ways to name a
+display (the monitor's EDID name) without changing this one. With
+`displays = "one"` the same order applies to the one display, so the
+override works before heads exist.
 
 #### 19. Where each head's program comes from
 
@@ -804,7 +823,8 @@ shown. This is not a choice.
 4. Focus: keys (14), hollow cursor on the others (16), pointer layout
    and click (13).
 5. Program exit per head (15); hotplug per head (17).
-6. `[kms] displays` and the docs; README.
+6. `[kms] displays`, `[kms.display."NAME"] dpi` (18) and the docs;
+   README.
 7. Tests: two fake displays in `console_test.go` (input reaches only the
    focused head, the focus key, a head ending, unplug and plug back).
    By hand: a laptop with a monitor.
