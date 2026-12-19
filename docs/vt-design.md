@@ -7,7 +7,7 @@ separate `dtty-kms` binary (3.8), no IME on the VT (3.4), an internal
 clipboard register on the VT (3.5). For stage 2: the last client to
 type owns the size, viewport and selection are shared, one daemon per
 session started on demand (6). Stage 3, a terminal on each display,
-is a proposal (7).
+is designed (7), with its questions decided on 2026-12-19.
 
 Goal: run dtty on a Linux virtual console (`/dev/ttyN`, no X11 or
 Wayland), drawing with KMS, and later let "dtty on ntw" and "dtty on
@@ -584,11 +584,10 @@ Decided on 2026-12-18 (the recommended options):
 | 11 | Clipboard between clients | the daemon also keeps the last copy; the VT pastes from it (copy in ntw, paste on the VT) |
 | 12 | Sessions and logout of ntw | follow logind (`KillUserProcesses`); a `systemd-run --user` scope can come later |
 
-## 7. Stage 3 (proposal): a terminal on each display
+## 7. Stage 3: a terminal on each display
 
-Status: proposal, no code. Written 2026-12-19 against `main` at
-aa8b5c0. Question 18 is decided (2026-12-19); 13 to 17 and 19 are
-open.
+Status: designed, no code. Written 2026-12-19 against `main` at
+aa8b5c0. Questions 13 to 19 are decided (2026-12-19, 7.9).
 
 Goal: on a machine with several displays (a laptop with a monitor
 plugged in), `dtty-kms` shows a separate terminal on each display, for
@@ -828,3 +827,20 @@ shown. This is not a choice.
 7. Tests: two fake displays in `console_test.go` (input reaches only the
    focused head, the focus key, a head ending, unplug and plug back).
    By hand: a laptop with a monitor.
+
+### 7.9 Decisions
+
+Decided on 2026-12-19 (18 as in 7.4; the others the recommended
+options):
+
+| # | Question | Decision |
+| --- | --- | --- |
+| - | Turning it on (7.3) | `[kms] displays = "one"` (default, as today) or `"each"` |
+| - | The loop (7.2.1) | L1, a goroutine per head running `ui.Run` |
+| 13 | Input and the mouse | B: the pointer crosses displays laid out left to right (built-in first); a click on another display moves the focus and is not passed to the program; the wheel goes to the head under the pointer |
+| 14 | Keys that move the focus | A: Ctrl+Shift+Right and Ctrl+Shift+Left |
+| 15 | A program that exits | A: its head closes and its display shows what it showed before; dtty-kms exits with the last head; the focus moves to the next head |
+| 16 | Showing the focus | A: a hollow cursor on the other heads (and focus in/out to programs); no toast, no mark |
+| 17 | Unplugged, plugged in | A: an unplugged head runs on unseen and takes no input; it comes back on a display with the same connector name; another display starts a new head |
+| 18 | DPI per display | automatic per head, overridden by `[kms.display."NAME"] dpi`, then `[kms] dpi` (7.4) |
+| 19 | Programs of the heads | A: `command` (or `-e`) on every head; `-session NAME` attaches only the head focused at start |
