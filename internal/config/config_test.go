@@ -246,7 +246,7 @@ func TestParseMods(t *testing.T) {
 
 func TestParseKMS(t *testing.T) {
 	d := Default().KMS
-	if d != (KMS{RepeatDelay: 600, RepeatRate: 25}) {
+	if !reflect.DeepEqual(d, KMS{RepeatDelay: 600, RepeatRate: 25}) {
 		t.Errorf("default kms = %+v", d)
 	}
 	cfg, err := Parse([]byte(`
@@ -257,6 +257,11 @@ xkb_layout = "jp"
 xkb_options = "ctrl:nocaps"
 repeat_delay = 250
 repeat_rate = 40
+
+[kms.display."HDMI-A-1"]
+dpi = 96
+
+[kms.display.eDP-1]
 
 [kms.touchpad]
 accel = 0.5
@@ -283,12 +288,14 @@ left_handed = true
 		t.Errorf("mouse = %+v", m)
 	}
 	cfg.KMS.Mouse = Mouse{}
-	want := KMS{Output: "HDMI-A-1", DPI: 140.5, XKBLayout: "jp", XKBOptions: "ctrl:nocaps", RepeatDelay: 250, RepeatRate: 40}
-	if cfg.KMS != want {
+	want := KMS{Output: "HDMI-A-1", DPI: 140.5, XKBLayout: "jp", XKBOptions: "ctrl:nocaps", RepeatDelay: 250, RepeatRate: 40,
+		Display: map[string]Display{"HDMI-A-1": {DPI: 96}}}
+	if !reflect.DeepEqual(cfg.KMS, want) {
 		t.Errorf("kms = %+v, want %+v", cfg.KMS, want)
 	}
 	for src, msg := range map[string]string{
 		"[kms]\ndpi = -1":                         "kms.dpi",
+		"[kms.display.DP-1]\ndpi = -1":            `kms.display."DP-1".dpi`,
 		"[kms]\nrepeat_rate = -1":                 "kms.repeat_rate",
 		"[kms]\nrepeat_delay = -5":                "kms.repeat_delay",
 		"[kms.touchpad]\naccel = 2":               "kms.touchpad.accel",

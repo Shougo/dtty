@@ -299,12 +299,16 @@ accel = 0            # pointer speed, -1 to 1
 accel_profile = "adaptive"  # or "flat": the same speed however fast it moves
 natural_scroll = false
 left_handed = false  # swap the left and right buttons
+
+[kms.display."HDMI-A-1"]  # one display, by connector name
+dpi = 96             # over kms.dpi for this display only
 ```
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `kms.output` | first connected | the display to use; other displays are left alone |
 | `kms.dpi` | from the display | pixel density for `font.size`; `-dpi` overrides it |
+| `kms.display."NAME".dpi` | `kms.dpi` | pixel density of one display; a table for a display that is not connected is ignored; `-dpi` overrides it too |
 | `kms.xkb_*` | xkbcommon's defaults (`XKB_DEFAULT_LAYOUT` and so on) | keyboard layout, as `setxkbmap` names it |
 | `kms.repeat_delay`, `kms.repeat_rate` | `600`, `25` | key repeat, as xkb's defaults |
 | `kms.touchpad.*` | libinput's (no tap, speed 0) | touchpad speed, tap to click, disable while typing, natural scrolling; a compositor sets these under a desktop |

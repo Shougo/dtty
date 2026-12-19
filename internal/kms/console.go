@@ -30,6 +30,9 @@ type Options struct {
 	// DPI overrides the display's pixel density; 0 computes it from the
 	// display's physical size.
 	DPI float64
+	// DisplayDPI overrides the pixel density of displays by connector
+	// name, before DPI.
+	DisplayDPI map[string]float64
 	// Keymap names the keyboard layout.
 	Keymap xkb.Names
 	// RepeatDelay and RepeatInterval time key repeats; an interval of 0
@@ -182,10 +185,7 @@ func Run(opt Options) error {
 	m := c.target.Mode
 	u.Mark(fmt.Sprintf("display %s %v (%d mm wide)", c.target.Connector.Name, m, c.target.Connector.MMWidth))
 
-	c.dpi = opt.DPI
-	if c.dpi <= 0 {
-		c.dpi = DPI(m.W, c.target.Connector.MMWidth)
-	}
+	c.dpi = opt.dpiFor(c.target)
 	f, err := font.NewSet(opt.Font, opt.FontWide, c.dpi, opt.Linespace)
 	if err != nil {
 		return err
@@ -209,6 +209,18 @@ func Run(opt Options) error {
 	u.TerminalChanged()
 	u.Present()
 	return u.Run()
+}
+
+// dpiFor is the pixel density fonts are loaded at on a display: its
+// own setting (DisplayDPI), else DPI, else what its physical size gives.
+func (o Options) dpiFor(t Target) float64 {
+	if d := o.DisplayDPI[t.Connector.Name]; d > 0 {
+		return d
+	}
+	if o.DPI > 0 {
+		return o.DPI
+	}
+	return DPI(t.Mode.W, t.Connector.MMWidth)
 }
 
 // locale is the locale for Compose sequences, as libc reads it.
@@ -714,15 +726,13 @@ func (c *Console) moveTo(t Target) bool {
 	}
 	c.modeset, c.flipping, c.flipWanted = true, false, false
 	c.u.Mark(fmt.Sprintf("display %s %v (%d mm wide)", t.Connector.Name, t.Mode, t.Connector.MMWidth))
-	if c.opt.DPI <= 0 {
-		if dpi := DPI(t.Mode.W, t.Connector.MMWidth); dpi != c.dpi {
-			f, err := font.NewSet(c.opt.Font, c.opt.FontWide, dpi, c.opt.Linespace)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "dtty-kms:", err)
-			} else {
-				c.dpi = dpi
-				c.u.SetFonts(f)
-			}
+	if dpi := c.opt.dpiFor(t); dpi != c.dpi {
+		f, err := font.NewSet(c.opt.Font, c.opt.FontWide, dpi, c.opt.Linespace)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dtty-kms:", err)
+		} else {
+			c.dpi = dpi
+			c.u.SetFonts(f)
 		}
 	}
 	c.px = min(c.px, float64(t.Mode.W-1))

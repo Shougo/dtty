@@ -177,6 +177,10 @@ type KMS struct {
 	// DPI overrides the display's pixel density, computed from its
 	// physical size; 0 to compute it.
 	DPI float64
+	// Display holds the [kms.display."NAME"] tables: settings of one
+	// display, by connector name. A table for a connector that is not
+	// connected is not an error.
+	Display map[string]Display
 	// XKB names the keyboard layout (as setxkbmap does); empty names
 	// take xkbcommon's defaults (XKB_DEFAULT_LAYOUT and so on).
 	XKBRules, XKBModel, XKBLayout, XKBVariant, XKBOptions string
@@ -188,6 +192,13 @@ type KMS struct {
 	Touchpad Touchpad
 	// Mouse is the [kms.mouse] table.
 	Mouse Mouse
+}
+
+// Display is a [kms.display."NAME"] table.
+type Display struct {
+	// DPI overrides the pixel density of this display, before
+	// [kms] dpi; 0 leaves it to [kms] dpi.
+	DPI float64
 }
 
 // Touchpad configures touchpads under dtty-kms (under a display
@@ -352,7 +363,10 @@ type file struct {
 		XKBOptions  *string  `toml:"xkb_options"`
 		RepeatDelay *int     `toml:"repeat_delay"`
 		RepeatRate  *int     `toml:"repeat_rate"`
-		Touchpad    struct {
+		Display     map[string]struct {
+			DPI *float64 `toml:"dpi"`
+		} `toml:"display"`
+		Touchpad struct {
 			Accel         *float64 `toml:"accel"`
 			Tap           *bool    `toml:"tap"`
 			DWT           *bool    `toml:"dwt"`
@@ -539,6 +553,18 @@ func parseKMS(k *KMS, f *file) error {
 			return errors.New("kms.dpi: must not be negative")
 		}
 		k.DPI = *f.KMS.DPI
+	}
+	for name, d := range f.KMS.Display {
+		if d.DPI == nil {
+			continue
+		}
+		if *d.DPI < 0 {
+			return fmt.Errorf("kms.display.%q.dpi: must not be negative", name)
+		}
+		if k.Display == nil {
+			k.Display = map[string]Display{}
+		}
+		k.Display[name] = Display{DPI: *d.DPI}
 	}
 	if f.KMS.RepeatDelay != nil {
 		if *f.KMS.RepeatDelay < 0 {

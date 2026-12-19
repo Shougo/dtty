@@ -33,7 +33,7 @@ func main() {
 	fontSpec := flag.String("font", "", `font list, as "Family One,Family Two:h11" (overrides [font] in the file)`)
 	term := flag.String("term", "", "$TERM for the program (overrides term in the file)")
 	output := flag.String("output", "", "connector to use, as HDMI-A-1 (overrides kms.output in the file)")
-	dpi := flag.Float64("dpi", 0, "pixel density of the display (overrides kms.dpi in the file)")
+	dpi := flag.Float64("dpi", 0, "pixel density of every display (overrides kms.dpi and kms.display in the file)")
 	trace := flag.Bool("trace", false, "print startup steps to stderr")
 	exec := flag.Bool("e", false, "run the remaining arguments as the command")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -95,6 +95,14 @@ func main() {
 			NaturalScroll: cfg.KMS.Mouse.NaturalScroll, LeftHanded: cfg.KMS.Mouse.LeftHanded,
 		},
 	}
+	for name, d := range cfg.KMS.Display {
+		if d.DPI > 0 {
+			if opt.DisplayDPI == nil {
+				opt.DisplayDPI = map[string]float64{}
+			}
+			opt.DisplayDPI[name] = d.DPI
+		}
+	}
 	if cfg.KMS.RepeatRate > 0 {
 		opt.RepeatInterval = time.Second / time.Duration(cfg.KMS.RepeatRate)
 	}
@@ -116,7 +124,8 @@ func main() {
 		opt.Output = *output
 	}
 	if *dpi > 0 {
-		opt.DPI = *dpi
+		// The flag is for every display, over the config file.
+		opt.DPI, opt.DisplayDPI = *dpi, nil
 	}
 	if *trace {
 		opt.Trace = os.Stderr

@@ -190,3 +190,27 @@ func TestPointerShape(t *testing.T) {
 		t.Fatalf("link fill %06x", uint32(got))
 	}
 }
+
+func TestDPIFor(t *testing.T) {
+	edp := Target{Connector: Connector{Name: "eDP-1", MMWidth: 310}, Mode: Mode{W: 1920, H: 1080}}
+	hdmi := Target{Connector: Connector{Name: "HDMI-A-1", MMWidth: 0}, Mode: Mode{W: 1920, H: 1080}}
+	auto := DPI(1920, 310)
+	for _, c := range []struct {
+		name string
+		o    Options
+		t    Target
+		want float64
+	}{
+		{"computed", Options{}, edp, auto},
+		{"unknown size", Options{}, hdmi, 96},
+		{"kms.dpi", Options{DPI: 120}, edp, 120},
+		{"display over kms.dpi", Options{DPI: 120, DisplayDPI: map[string]float64{"eDP-1": 140}}, edp, 140},
+		{"other display", Options{DPI: 120, DisplayDPI: map[string]float64{"eDP-1": 140}}, hdmi, 120},
+		{"display only", Options{DisplayDPI: map[string]float64{"HDMI-A-1": 110}}, hdmi, 110},
+		{"display only, other", Options{DisplayDPI: map[string]float64{"HDMI-A-1": 110}}, edp, auto},
+	} {
+		if got := c.o.dpiFor(c.t); got != c.want {
+			t.Errorf("%s: dpiFor = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

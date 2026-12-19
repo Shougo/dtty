@@ -776,7 +776,8 @@ connector name only for now; the same table can later take other keys
 (a font size, `command` of question 19 C) and other ways to name a
 display (the monitor's EDID name) without changing this one. With
 `displays = "one"` the same order applies to the one display, so the
-override works before heads exist.
+override works before heads exist. `-dpi` on the command line is for
+every display and wins over both keys.
 
 #### 19. Where each head's program comes from
 
@@ -822,8 +823,8 @@ shown. This is not a choice.
 4. Focus: keys (14), hollow cursor on the others (16), pointer layout
    and click (13).
 5. Program exit per head (15); hotplug per head (17).
-6. `[kms] displays`, `[kms.display."NAME"] dpi` (18) and the docs;
-   README.
+6. `[kms] displays` and the docs; README. (`[kms.display."NAME"] dpi`
+   of question 18 is done, for the one display of today too.)
 7. Tests: two fake displays in `console_test.go` (input reaches only the
    focused head, the focus key, a head ending, unplug and plug back).
    By hand: a laptop with a monitor.
