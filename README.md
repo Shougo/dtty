@@ -262,8 +262,10 @@ man), the wheel sends up and down arrow keys, three a notch.
 `dtty-kms` is dtty on the text console, for machines without a desktop
 or when the desktop is broken. It draws with KMS (kernel mode setting)
 into buffers in memory, with the CPU, and reads the keyboard and mouse
-with libinput. It is **experimental**: written against the kernel's and
-libinput's interfaces and tested without real hardware so far.
+with libinput.
+It is **experimental**: it has been tested on one machine
+(a laptop panel and an external display, under logind), but not yet
+on other graphics drivers or with seatd.
 
 Log in on a VT (Ctrl+Alt+F3, say) and run it:
 
