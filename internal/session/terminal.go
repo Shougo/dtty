@@ -22,6 +22,10 @@ func (s *Session) TakeTitle() (string, bool) { return s.term.TakeTitle() }
 func (s *Session) TakeBell() bool            { return s.term.TakeBell() }
 func (s *Session) TakeAttention() bool       { return s.term.TakeAttention() }
 
+func (s *Session) TakeNotification() (vt.Notification, bool) {
+	return s.term.TakeNotification()
+}
+
 // TakeClipboard returns what the program wrote with OSC 52.
 func (s *Session) TakeClipboard() (string, bool, bool) { return s.term.TakeClipboardWrite() }
 

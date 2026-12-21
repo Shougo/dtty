@@ -326,7 +326,7 @@ What differs from the window:
 | Size | window size | the display's mode; if that display is unplugged, dtty-kms moves to one still connected (`kms.output` first), in its mode, with the fonts at its density |
 | Clipboard | the desktop's clipboard and primary selection | one register of dtty-kms's own, lost on exit; selections, Ctrl+Shift+C/V, Shift+Insert, the middle click and OSC 52 use it |
 | Input method | Fcitx 5, IBus | none (Compose and dead keys work) |
-| Title, OSC 7501 status, OSC 9;4 progress, bell | window title, urgency | not shown |
+| Title, OSC 7501 status, OSC 9;4 progress, bell, notifications | window title, urgency, notification server | not shown |
 | Links | `link.command` (`xdg-open`) | opened only if `link.command` is set in the file |
 | Mouse pointer | the desktop's | drawn by dtty-kms: an arrow, an I-beam over text, a blue arrow over a link |
 | Options | | `-output`, `-dpi`; no `-geometry` or `-class`; `-session` and `-sessions` as dtty |
@@ -465,6 +465,28 @@ for i in $(seq 0 10 100); do printf '\e]9;4;1;%d\e\\' $i; sleep 0.2; done
 printf '\e]9;4;0\e\\'
 ```
 
+## Desktop notifications (OSC 9, OSC 777)
+
+A program can ask for a desktop notification, also over ssh:
+
+```sh
+sleep 3; printf '\e]9;done\e\\'                      # a text (iTerm2)
+sleep 3; printf '\e]777;notify;build;all green\e\\'  # a title and a text (urxvt)
+```
+
+While the window is not focused, dtty sends it to the desktop's
+notification server (dunst, mako, GNOME, KDE) over D-Bus and asks the
+window manager for attention, as for a bell. Without a server only the
+attention is left. In the focused window nothing happens.
+
+- An OSC 9 notification gets the window's title.
+- As in Ghostty, at most one notification per second is shown, and the
+  same one again only after 5 seconds.
+- Clicking a notification does nothing.
+- In a session, every client that is not focused shows it. A
+  notification sent while no client is attached is lost.
+- `9;4` is [progress](#progress-osc-94), not a notification.
+
 ## Shell prompts (OSC 133)
 
 Ctrl+Shift+Up and Ctrl+Shift+Down (Ghostty's keys on Linux) put the
@@ -519,6 +541,7 @@ PS0='\e]133;C\a'
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
 | `internal/link` | finds the link under the pointer: OSC 8 hyperlinks, URLs (Alacritty's regex and trimming) | new |
 | `internal/status` | OSC 7501 program status records, OSC 9;4 progress and the title prefix | new |
+| `internal/notify` | sends desktop notifications over D-Bus (godbus/dbus/v5), from a goroutine | new |
 | `internal/screen` | cells with resolved colors, cursor, dirty rows, images, the underlined link | new (replaces ng's `screen`) |
 | `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
 | `internal/glview` | draws `screen` with `glr`: grid textures kept between frames, images, cursor, overlays; no window code | split from `internal/gui` |

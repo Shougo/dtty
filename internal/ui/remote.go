@@ -36,6 +36,7 @@ type remote struct {
 		bitmaps map[uint64]*screen.Bitmap
 		replies []wire.Msg
 		clip    *wire.Clipboard
+		note    *wire.Notification
 		fed     bool
 		exited  bool
 	}
@@ -126,6 +127,8 @@ func (r *remote) read(br *wire.Reader) {
 			r.in.frames = append(r.in.frames, m)
 		case *wire.Clipboard:
 			r.in.clip = m
+		case *wire.Notification:
+			r.in.note = m
 		case *wire.Exited:
 			r.in.exited, exited = true, true
 		case *wire.Selected, *wire.Selection, *wire.Link:
@@ -273,6 +276,19 @@ func (r *remote) TakeAttention() bool {
 	a := r.attention
 	r.attention = false
 	return a
+}
+
+// TakeNotification does not wait for a Sync: the last one may arrive
+// with the exit of the program, after which there is none.
+func (r *remote) TakeNotification() (vt.Notification, bool) {
+	r.in.Lock()
+	defer r.in.Unlock()
+	n := r.in.note
+	if n == nil {
+		return vt.Notification{}, false
+	}
+	r.in.note = nil
+	return vt.Notification{Title: n.Title, Body: n.Body}, true
 }
 
 func (r *remote) TakeClipboard() (string, bool, bool) {

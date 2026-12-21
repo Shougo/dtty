@@ -17,11 +17,13 @@ import "C"
 
 import (
 	"fmt"
+	"time"
 	"unsafe"
 
 	"github.com/Shougo/dtty/internal/font"
 	"github.com/Shougo/dtty/internal/glr"
 	"github.com/Shougo/dtty/internal/glview"
+	"github.com/Shougo/dtty/internal/notify"
 	"github.com/Shougo/dtty/internal/ui"
 	"github.com/Shougo/dtty/internal/vt"
 )
@@ -38,6 +40,8 @@ type Options struct {
 type App struct {
 	opt Options
 	u   *ui.UI
+	// notifier shows desktop notifications.
+	notifier notify.Notifier
 	// ev is the SDL event that Wait and Poll fill in. It is allocated on
 	// its own: cgo refuses a pointer into App, which holds Go pointers.
 	ev *C.SDL_Event
@@ -80,6 +84,7 @@ func Run(opt Options) error {
 	defer u.Close()
 	a.u = u
 	u.Attach(a)
+	defer a.notifier.Close(500 * time.Millisecond)
 	go font.Warmup()
 
 	appID := "dtty"
@@ -215,6 +220,9 @@ func (a *App) SetTitle(title string) {
 func (a *App) Attention() {
 	C.SDL_FlashWindow(a.win, C.SDL_FLASH_UNTIL_FOCUSED)
 }
+
+// Notify implements ui.Platform.
+func (a *App) Notify(title, body string) { a.notifier.Send(title, body) }
 
 // ClipboardText implements ui.Platform.
 func (a *App) ClipboardText(primary bool) (string, bool) {

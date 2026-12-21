@@ -73,6 +73,8 @@ type Terminal struct {
 	titleChanged bool
 	bell         bool
 	clip         *clipWrite
+	notification *Notification
+	notifyLimit  notifyLimit
 
 	// status are the OSC 7501 program status records and the OSC 9;4
 	// progress (see status.go);
@@ -113,6 +115,7 @@ func New(opt Options) (*Terminal, error) {
 		ghostty.WithXtversion(func(*ghostty.Terminal) string { return "dtty" }),
 		ghostty.WithProgramStatus(vt.programStatus),
 		ghostty.WithProgressReport(vt.progressReport),
+		ghostty.WithDesktopNotification(vt.desktopNotification),
 		ghostty.WithSemanticPrompt(vt.semanticPrompt),
 	}
 	if opt.TermName != "" {
@@ -267,14 +270,15 @@ func (vt *Terminal) TakeTitle() (string, bool) {
 		return "", false
 	}
 	vt.titleChanged, vt.statusChanged = false, false
-	t, err := vt.t.Title()
-	if err != nil {
-		return "", false
+	return vt.status.Prefix() + vt.programTitle(), true
+}
+
+// programTitle is the title the program set, "dtty" before it sets one.
+func (vt *Terminal) programTitle() string {
+	if t, err := vt.t.Title(); err == nil && t != "" {
+		return t
 	}
-	if t == "" {
-		t = defaultTitle
-	}
-	return vt.status.Prefix() + t, true
+	return defaultTitle
 }
 
 // TakeBell reports whether the program rang the bell since the last call.

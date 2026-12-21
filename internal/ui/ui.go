@@ -126,6 +126,9 @@ type Platform interface {
 	SetTitle(title string)
 	// Attention asks the user to look at the window (urgency).
 	Attention()
+	// Notify shows a desktop notification, if there is a desktop. It
+	// must not wait for the notification server.
+	Notify(title, body string)
 	// ClipboardText returns the text of the clipboard, or of the
 	// primary selection.
 	ClipboardText(primary bool) (string, bool)
@@ -377,6 +380,9 @@ const (
 // Run handles events until the program exits or the platform asks to
 // quit.
 func (u *UI) Run() error {
+	// The program's last output is not synced when it exits, but may
+	// hold a notification ("make; notify").
+	defer u.notify()
 	for {
 		u.timers()
 		ev, got := u.wait()
@@ -685,10 +691,22 @@ func (u *UI) TerminalChanged() {
 	if (bell || attention) && !u.focused {
 		u.p.Attention()
 	}
+	u.notify()
 	if changed {
 		// Painting reads only the screen: the reader may parse meanwhile.
 		u.withoutTerm(u.p.PaintDirty)
 		u.drawn = true
+	}
+}
+
+// notify shows the desktop notification the program asked for (OSC 9,
+// OSC 777), unless the user is looking at the window. It asks for
+// attention as well: that is what is left without a notification server,
+// and it tells which window it was.
+func (u *UI) notify() {
+	if n, ok := u.t.TakeNotification(); ok && !u.focused {
+		u.p.Attention()
+		u.p.Notify(n.Title, n.Body)
 	}
 }
 

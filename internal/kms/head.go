@@ -444,6 +444,9 @@ func (h *head) SetTitle(string) {}
 // Attention implements ui.Platform: a VT has nothing to flash.
 func (h *head) Attention() {}
 
+// Notify implements ui.Platform: a VT has no notification server.
+func (h *head) Notify(title, body string) {}
+
 // ClipboardText implements ui.Platform, from dtty's own register, which
 // every head shares.
 func (h *head) ClipboardText(bool) (string, bool) { return h.c.clipboardText() }

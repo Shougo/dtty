@@ -570,6 +570,14 @@ func (d *Daemon) sync(now time.Time) {
 	if d.sess.TakeAttention() {
 		d.attnSeq++
 	}
+	// A notification goes to every client: those that have a desktop and
+	// are not focused show it. Without a client it is lost, as a bell.
+	if n, ok := d.sess.TakeNotification(); ok {
+		b := wire.Append(nil, &wire.Notification{Title: n.Title, Body: n.Body})
+		for c := range d.clients {
+			c.q.push(b)
+		}
+	}
 	// What the program copied (OSC 52) goes to every client.
 	if text, primary, ok := d.sess.TakeClipboard(); ok {
 		d.clipboard = &wire.Clipboard{Text: text, Primary: primary}

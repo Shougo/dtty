@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,8 @@ type fake struct {
 	painted   int
 	presented int
 	title     string
+	attention int
+	notes     []vt.Notification
 	clipboard map[bool]string
 	pointer   Pointer
 	shown     bool
@@ -85,7 +88,10 @@ func (f *fake) Present() {
 }
 
 func (f *fake) SetTitle(t string) { f.title = t }
-func (f *fake) Attention()        {}
+func (f *fake) Attention()        { f.attention++ }
+func (f *fake) Notify(title, body string) {
+	f.notes = append(f.notes, vt.Notification{Title: title, Body: body})
+}
 func (f *fake) ClipboardText(primary bool) (string, bool) {
 	t, ok := f.clipboard[primary]
 	return t, ok
@@ -234,6 +240,24 @@ func TestOSC52(t *testing.T) {
 	}
 	if toast != "" {
 		t.Errorf("toast %q", toast)
+	}
+}
+
+// A notification (OSC 9, OSC 777) is shown, with attention, only while
+// the window is not focused, also when it is the program's last output.
+func TestNotification(t *testing.T) {
+	for _, focused := range []bool{false, true} {
+		u, f := start(t, Options{}, "sh", "-c", `sleep 0.3; printf '\033]777;notify;build;done\007'; sleep 1.2; printf '\033]9;bye\007'`)
+		f.events <- func(u *UI) bool { u.Focus(focused); return false }
+		run(t, u)
+		u.Close()
+		var want []vt.Notification
+		if !focused {
+			want = []vt.Notification{{Title: "build", Body: "done"}, {Title: "dtty", Body: "bye"}}
+		}
+		if !slices.Equal(f.notes, want) || f.attention != len(want) {
+			t.Errorf("focused %v: notifications %q, attention %d times", focused, f.notes, f.attention)
+		}
 	}
 }
 

@@ -198,6 +198,8 @@ func msgGen(t *pbt.T) Msg {
 			}
 		}
 		return m
+	case TypeNotification:
+		return &Notification{s.Draw(t, "title"), s.Draw(t, "body")}
 	case TypeExited:
 		return &Exited{}
 	case TypeClipboard:

@@ -36,6 +36,9 @@ type Terminal interface {
 	TakeTitle() (string, bool)
 	TakeBell() bool
 	TakeAttention() bool
+	// TakeNotification returns a desktop notification the program asked
+	// for (OSC 9, OSC 777), once.
+	TakeNotification() (vt.Notification, bool)
 	// TakeClipboard returns text to put in the clipboard, or in the
 	// primary selection, once: what the program wrote with OSC 52, or
 	// what another client of the same session copied (decision 11).

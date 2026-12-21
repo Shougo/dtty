@@ -9,7 +9,7 @@ import (
 
 // Protocol is the number of this protocol. Hello carries it with the
 // build's version; either differing closes the connection.
-const Protocol = 2
+const Protocol = 3
 
 // Type is the first byte of a message.
 type Type uint8
@@ -43,6 +43,7 @@ const (
 	TypeSelected
 	TypeSelection
 	TypeLink
+	TypeNotification
 	TypeExited
 
 	TypeClipboard
@@ -108,6 +109,8 @@ func newMsg(t Type) Msg {
 		return &Selection{}
 	case TypeLink:
 		return &Link{}
+	case TypeNotification:
+		return &Notification{}
 	case TypeExited:
 		return &Exited{}
 	case TypeClipboard:
@@ -488,6 +491,22 @@ func (m *Clipboard) put(e *encoder) {
 func (m *Clipboard) get(d *decoder) {
 	m.Text = d.str()
 	m.Primary = d.bool()
+}
+
+// Notification is a desktop notification the program asked for (OSC 9,
+// OSC 777), sent to every client.
+type Notification struct {
+	Title, Body string
+}
+
+func (*Notification) Type() Type { return TypeNotification }
+func (m *Notification) put(e *encoder) {
+	e.str(m.Title)
+	e.str(m.Body)
+}
+func (m *Notification) get(d *decoder) {
+	m.Title = d.str()
+	m.Body = d.str()
 }
 
 func (d *decoder) id() uint32 {

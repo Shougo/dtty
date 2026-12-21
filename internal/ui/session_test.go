@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -254,6 +255,38 @@ func TestSessionVersionMismatch(t *testing.T) {
 	_, err = New(Options{Cols: 10, Rows: 5, Conn: conn, Version: "other"}, Hooks{Wake: func() {}})
 	if err == nil || !strings.Contains(err.Error(), "another build") {
 		t.Errorf("New: %v", err)
+	}
+}
+
+// notifyPause is longer than the shortest time between two notifications.
+const notifyPause = 1100 * time.Millisecond
+
+// Every client that is not focused gets the program's notification, also
+// one that is its last output.
+func TestSessionNotification(t *testing.T) {
+	path, _ := startDaemon(t, "sh", "-c", `printf ready; read x; printf '\033]9;hello\007'; read x; printf '\033]777;notify;a;b\007'`)
+	a := attach(t, path, 40, 10)
+	b := attach(t, path, 40, 10)
+	b.do(func(u *UI) { u.Focus(false) })
+	a.until("ready in a", shows("ready"))
+	b.until("ready in b", shows("ready"))
+	a.typeText("")
+	hello := vt.Notification{Title: "dtty", Body: "hello"}
+	b.until("the notification in b", func(*UI) bool { return slices.Equal(b.f.notes, []vt.Notification{hello}) })
+	time.Sleep(notifyPause)
+	a.typeText("")
+	for _, c := range []*client{a, b} {
+		select {
+		case <-c.ran:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a client did not end with the program")
+		}
+	}
+	if want := []vt.Notification{hello, {Title: "a", Body: "b"}}; !slices.Equal(b.f.notes, want) {
+		t.Errorf("b got %q", b.f.notes)
+	}
+	if len(a.f.notes) != 0 {
+		t.Errorf("a, which has the focus, got %q", a.f.notes)
 	}
 }
 
