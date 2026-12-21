@@ -150,3 +150,67 @@ func TestPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestProgress(t *testing.T) {
+	var tb Table
+	set := func(s State, percent int, changed, attention bool, prefix string) {
+		t.Helper()
+		c, a := tb.SetProgress(s, percent)
+		if c != changed || a != attention {
+			t.Errorf("SetProgress(%v, %d) = %v, %v, want %v, %v", s, percent, c, a, changed, attention)
+		}
+		if got := tb.Prefix(); got != prefix {
+			t.Errorf("after %v %d: Prefix = %q, want %q", s, percent, got, prefix)
+		}
+	}
+	set(Clear, -1, false, false, "")
+	set(Working, 0, true, false, "[working 0%] ")
+	set(Working, 0, false, false, "[working 0%] ")
+	set(Working, -1, true, false, "[working] ")
+	set(Paused, 42, true, false, "[paused 42%] ")
+	set(Error, 42, true, true, "[error] ")
+	set(Error, 43, true, false, "[error] ") // still the same error
+	set(Clear, -1, true, false, "")
+}
+
+// A program that sends OSC 7501 and OSC 9;4 is shown once, by its record.
+func TestProgressBehindRecords(t *testing.T) {
+	var tb Table
+	tb.SetProgress(Working, 42)
+	tb.Apply(Report{State: Idle, Progress: -1})
+	if got := tb.Prefix(); got != "[working 42%] " {
+		t.Errorf("with an idle record: %q", got)
+	}
+	tb.Apply(Report{State: Working, Progress: -1})
+	if got := tb.Prefix(); got != "[working] " {
+		t.Errorf("with a working record: %q", got)
+	}
+	if _, attention := tb.SetProgress(Error, -1); attention {
+		t.Error("hidden error asks for attention")
+	}
+	tb.Apply(Report{State: Clear})
+	if got := tb.Prefix(); got != "[error] " {
+		t.Errorf("after clearing the records: %q", got)
+	}
+}
+
+func TestProgressPromptAndSeen(t *testing.T) {
+	for _, tt := range []struct {
+		state        State
+		prompt, seen bool // what removes it
+	}{
+		{Working, true, false},
+		{Paused, true, false},
+		{Error, false, true},
+	} {
+		var tb Table
+		tb.SetProgress(tt.state, 10)
+		if got := tb.PromptShown(); got != tt.prompt {
+			t.Errorf("%v: PromptShown = %v", tt.state, got)
+		}
+		tb.SetProgress(tt.state, 10)
+		if got := tb.Seen(); got != tt.seen {
+			t.Errorf("%v: Seen = %v", tt.state, got)
+		}
+	}
+}

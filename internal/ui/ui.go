@@ -680,7 +680,7 @@ func (u *UI) TerminalChanged() {
 		u.p.SetClipboard(text, primary)
 	}
 	// A bell, or a program that started waiting for the user (OSC 7501
-	// blocked, done or error), asks the window manager for attention.
+	// blocked, done or error, or OSC 9;4 error), asks the window manager for attention.
 	bell, attention := u.t.TakeBell(), u.t.TakeAttention()
 	if (bell || attention) && !u.focused {
 		u.p.Attention()

@@ -74,7 +74,8 @@ type Terminal struct {
 	bell         bool
 	clip         *clipWrite
 
-	// status are the OSC 7501 program status records (see status.go);
+	// status are the OSC 7501 program status records and the OSC 9;4
+	// progress (see status.go);
 	// statusChanged is set when they change, attention when a program
 	// starts needing the user.
 	status        status.Table
@@ -111,6 +112,7 @@ func New(opt Options) (*Terminal, error) {
 		ghostty.WithClipboardWrite(vt.clipboardWrite),
 		ghostty.WithXtversion(func(*ghostty.Terminal) string { return "dtty" }),
 		ghostty.WithProgramStatus(vt.programStatus),
+		ghostty.WithProgressReport(vt.progressReport),
 		ghostty.WithSemanticPrompt(vt.semanticPrompt),
 	}
 	if opt.TermName != "" {
@@ -258,7 +260,7 @@ func (vt *Terminal) Resize(cols, rows, cellW, cellH int) error {
 
 // TakeTitle returns the window title, and whether it changed since the
 // last call: the title the program set ("dtty" before it sets one),
-// after the state of the program status records, such as
+// after the state of the program status records or the progress, such as
 // "[blocked: permission] title".
 func (vt *Terminal) TakeTitle() (string, bool) {
 	if !vt.titleChanged && !vt.statusChanged {

@@ -22,6 +22,27 @@ func (vt *Terminal) programStatus(_ *ghostty.Terminal, s ghostty.ProgramStatus) 
 	vt.attention = vt.attention || attention
 }
 
+// progressReport records an OSC 9;4 report. libghostty also sends Remove
+// on a full reset.
+func (vt *Terminal) progressReport(_ *ghostty.Terminal, r ghostty.TerminalProgressReport) {
+	var st status.State
+	switch r.State {
+	case ghostty.TerminalProgressStateRemove:
+		st = status.Clear
+	case ghostty.TerminalProgressStateSet, ghostty.TerminalProgressStateIndeterminate:
+		st = status.Working // Progress is -1 when indeterminate
+	case ghostty.TerminalProgressStateError:
+		st = status.Error
+	case ghostty.TerminalProgressStatePause:
+		st = status.Paused
+	default:
+		return
+	}
+	changed, attention := vt.status.SetProgress(st, int(r.Progress))
+	vt.statusChanged = vt.statusChanged || changed
+	vt.attention = vt.attention || attention
+}
+
 // semanticPrompt drops the records of the program that ran when the shell
 // draws a new prompt (OSC 133;A), as the protocol asks.
 func (vt *Terminal) semanticPrompt(_ *ghostty.Terminal, e ghostty.TerminalSemanticPrompt) {

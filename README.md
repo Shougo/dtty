@@ -325,7 +325,7 @@ What differs from the window:
 | Size | window size | the display's mode; if that display is unplugged, dtty-kms moves to one still connected (`kms.output` first), in its mode, with the fonts at its density |
 | Clipboard | the desktop's clipboard and primary selection | one register of dtty-kms's own, lost on exit; selections, Ctrl+Shift+C/V, Shift+Insert, the middle click and OSC 52 use it |
 | Input method | Fcitx 5, IBus | none (Compose and dead keys work) |
-| Title, OSC 7501 status, bell | window title, urgency | not shown |
+| Title, OSC 7501 status, OSC 9;4 progress, bell | window title, urgency | not shown |
 | Links | `link.command` (`xdg-open`) | opened only if `link.command` is set in the file |
 | Mouse pointer | the desktop's | drawn by dtty-kms: an arrow, an I-beam over text, a blue arrow over a link |
 | Options | | `-output`, `-dpi`; no `-geometry` or `-class`; `-session` and `-sessions` as dtty |
@@ -441,6 +441,29 @@ printf '\e]7501;state=blocked:kind=permission\e\\'; sleep 5
 printf '\e]7501;state=clear\e\\'
 ```
 
+### Progress (OSC 9;4)
+
+Programs that only know ConEmu's older progress bar sequence, OSC 9;4,
+show up in the same place:
+
+| Sequence | Title |
+| --- | --- |
+| `9;4;1;42` (progress) | `[working 42%] ` |
+| `9;4;3` (no percentage known) | `[working] ` |
+| `9;4;4;42` (paused) | `[paused 42%] ` |
+| `9;4;2` (error) | `[error] `, and attention as above |
+| `9;4;0` (remove) | nothing |
+
+When a program sends both, OSC 7501 wins, as it says more. Progress goes
+away like the records do: an error once seen, the rest at a new shell
+prompt (OSC 133;A). A program killed before it removes its progress
+leaves it in the title if the shell doesn't mark its prompts.
+
+```sh
+for i in $(seq 0 10 100); do printf '\e]9;4;1;%d\e\\' $i; sleep 0.2; done
+printf '\e]9;4;0\e\\'
+```
+
 ## Layout
 
 | Package | Role | From ng |
@@ -460,7 +483,7 @@ printf '\e]7501;state=clear\e\\'
 | `internal/wire` | the protocol between the daemon and its clients: framed messages, cells, frames, bitmaps | new |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |
 | `internal/link` | finds the link under the pointer: OSC 8 hyperlinks, URLs (Alacritty's regex and trimming) | new |
-| `internal/status` | OSC 7501 program status records and the title prefix | new |
+| `internal/status` | OSC 7501 program status records, OSC 9;4 progress and the title prefix | new |
 | `internal/screen` | cells with resolved colors, cursor, dirty rows, images, the underlined link | new (replaces ng's `screen`) |
 | `internal/paint` | draws `screen` (rows, images, cursor, preedit) | ported (`internal/paint`) |
 | `internal/glview` | draws `screen` with `glr`: grid textures kept between frames, images, cursor, overlays; no window code | split from `internal/gui` |

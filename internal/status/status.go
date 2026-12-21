@@ -3,7 +3,9 @@
 // along it is, a coding agent waiting for the user to approve a change.
 // libghostty parses the reports; this package keeps one record for each
 // ID following the protocol's rules, and sums them up for the window
-// title and for asking the window manager for attention.
+// title and for asking the window manager for attention. It also keeps
+// the progress that programs report with the older OSC 9;4 (ConEmu's
+// progress bar), which stands in when no OSC 7501 record says anything.
 //
 // The protocol: https://www.superlogical.com/rex/docs/build/program-status
 // (rules quoted in go-libghostty's ProgramStatusFunc).
@@ -25,6 +27,8 @@ const (
 	Error
 	// Clear is not a record's state: a report with it removes records.
 	Clear
+	// Paused is progress that stands still. Only OSC 9;4 reports it.
+	Paused
 )
 
 func (s State) String() string {
@@ -41,6 +45,8 @@ func (s State) String() string {
 		return "error"
 	case Clear:
 		return "clear"
+	case Paused:
+		return "paused"
 	}
 	return fmt.Sprintf("State(%d)", int(s))
 }
@@ -55,7 +61,7 @@ func (s State) urgency() int {
 		return 3
 	case Done:
 		return 2
-	case Working:
+	case Working, Paused:
 		return 1
 	}
 	return 0
@@ -112,6 +118,11 @@ const MaxRecords = 64
 type Table struct {
 	recs map[string]*Record
 	seq  uint64
+
+	// progress is the latest OSC 9;4 report, nil for none. It is not one
+	// of the records: a program that sends both protocols says the same
+	// thing twice, and must not count as two.
+	progress *Report
 }
 
 // Apply records a report: it replaces the record with the same ID, or
@@ -147,6 +158,28 @@ func (t *Table) Apply(r Report) (changed, attention bool) {
 	return true, attention
 }
 
+// SetProgress records an OSC 9;4 report: Working, Paused or Error with a
+// percentage (-1 for none), or Clear to remove it. It reports whether the
+// table changed and whether the report newly needs the user: the progress
+// turned into an error, and no OSC 7501 record hides it.
+func (t *Table) SetProgress(s State, percent int) (changed, attention bool) {
+	old := t.progress
+	if s == Clear {
+		t.progress = nil
+		return old != nil, false
+	}
+	r := Report{State: s, Progress: percent}
+	if old != nil && *old == r {
+		return false, false
+	}
+	t.progress = &r
+	if s == Error && (old == nil || old.State != Error) {
+		_, hidden := t.recordSummary()
+		attention = !hidden
+	}
+	return true, attention
+}
+
 // clear removes the record id and the records under it.
 func (t *Table) clear(id string) bool {
 	n := len(t.recs)
@@ -171,27 +204,32 @@ func (t *Table) evict() {
 	}
 }
 
-// PromptShown removes what a new shell prompt makes stale: the records of
-// the program that ran, except Done and Error ones, which stay until the
+// PromptShown removes what a new shell prompt makes stale: the records
+// and the progress of the program that ran, except Done and Error ones, which stay until the
 // user has seen them (see Seen).
 func (t *Table) PromptShown() bool {
-	return t.remove(func(r *Record) bool { return r.State != Done && r.State != Error })
+	return t.remove(func(s State) bool { return s != Done && s != Error })
 }
 
-// Seen removes the Done and Error records: the user has looked at the
+// Seen removes the Done and Error records and failed progress: the user has looked at the
 // terminal (it got the focus).
 func (t *Table) Seen() bool {
-	return t.remove(func(r *Record) bool { return r.State == Done || r.State == Error })
+	return t.remove(func(s State) bool { return s == Done || s == Error })
 }
 
-func (t *Table) remove(drop func(*Record) bool) bool {
+func (t *Table) remove(drop func(State) bool) bool {
 	n := len(t.recs)
 	for k, r := range t.recs {
-		if drop(r) {
+		if drop(r.State) {
 			delete(t.recs, k)
 		}
 	}
-	return len(t.recs) != n
+	changed := len(t.recs) != n
+	if t.progress != nil && drop(t.progress.State) {
+		t.progress = nil
+		changed = true
+	}
+	return changed
 }
 
 // Len returns the number of records.
@@ -233,9 +271,21 @@ type Summary struct {
 	Latest Record
 }
 
-// Summary sums up the records. It is false when there are none, or only
-// Idle ones: nothing worth showing.
+// Summary sums up the records, or without any worth showing gives the
+// OSC 9;4 progress: OSC 7501 says more, so it wins. It is false when there
+// is nothing worth showing: no progress, and no records but Idle ones.
 func (t *Table) Summary() (Summary, bool) {
+	if s, ok := t.recordSummary(); ok {
+		return s, true
+	}
+	if t.progress != nil {
+		return Summary{State: t.progress.State, Count: 1, Latest: Record{Report: *t.progress}}, true
+	}
+	return Summary{}, false
+}
+
+// recordSummary sums up the OSC 7501 records.
+func (t *Table) recordSummary() (Summary, bool) {
 	var s Summary
 	for _, r := range t.recs {
 		switch u := r.State.urgency(); {
@@ -270,7 +320,7 @@ func (t *Table) Prefix() string {
 		b.WriteString(": ")
 		b.WriteString(s.Latest.Kind.String())
 	}
-	if (s.State == Working || s.State == Blocked) && s.Latest.Progress >= 0 && s.Latest.Progress <= 100 {
+	if (s.State == Working || s.State == Paused || s.State == Blocked) && s.Latest.Progress >= 0 && s.Latest.Progress <= 100 {
 		fmt.Fprintf(&b, " %d%%", s.Latest.Progress)
 	}
 	if s.Count > 1 {

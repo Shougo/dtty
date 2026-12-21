@@ -63,3 +63,36 @@ func TestProgramStatusQuery(t *testing.T) {
 		t.Errorf("reply = %q", got)
 	}
 }
+
+func TestProgressTitle(t *testing.T) {
+	vt := newTerm(t, nil)
+	vt.Write([]byte("\x1b]2;cargo\x07"))
+	vt.TakeTitle()
+	for _, s := range []struct {
+		write     string
+		title     string // "" for no change
+		attention bool
+	}{
+		{"\x1b]9;4;0\x07", "", false},
+		{"\x1b]9;4;1;42\x1b\\", "[working 42%] cargo", false},
+		{"\x1b]9;4;1;42\x07", "", false},
+		{"\x1b]9;4;1;900\x07", "[working 100%] cargo", false},
+		{"\x1b]9;4;3\x07", "[working] cargo", false},
+		{"\x1b]9;4;4;75\x07", "[paused 75%] cargo", false},
+		{"\x1b]9;4;2\x07", "[error] cargo", true},
+		{"\x1b]9;4;0;\x07", "cargo", false},
+		{"\x1b]9;4;1;5\x07", "[working 5%] cargo", false},
+		{"\x1b]133;A\x07", "cargo", false}, // a new prompt drops it
+		{"\x1b]9;4;1;5\x07", "[working 5%] cargo", false},
+		{"\x1bc", "dtty", false}, // so does a full reset
+	} {
+		vt.Write([]byte(s.write))
+		title, ok := vt.TakeTitle()
+		if ok != (s.title != "") || title != s.title {
+			t.Errorf("%q: title = %q, %v, want %q", s.write, title, ok, s.title)
+		}
+		if a := vt.TakeAttention(); a != s.attention {
+			t.Errorf("%q: attention = %v, want %v", s.write, a, s.attention)
+		}
+	}
+}
