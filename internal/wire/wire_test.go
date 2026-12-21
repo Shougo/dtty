@@ -83,6 +83,7 @@ func frameGen(t *pbt.T) *Frame {
 		PasswordInput:    b.Draw(t, "password"),
 		MouseTracking:    b.Draw(t, "mouse tracking"),
 		WheelSendsArrows: b.Draw(t, "wheel arrows"),
+		AltScreen:        b.Draw(t, "alternate screen"),
 		HasSelection:     b.Draw(t, "has selection"),
 		Autoscroll:       pbt.IntRange(-1, 1).Draw(t, "autoscroll"),
 		HasTitle:         b.Draw(t, "has title"),
@@ -153,6 +154,8 @@ func msgGen(t *pbt.T) Msg {
 		}
 	case TypeScroll:
 		return &Scroll{intGen().Draw(t, "delta")}
+	case TypeScrollPrompt:
+		return &ScrollPrompt{intGen().Draw(t, "n")}
 	case TypeStatusSeen:
 		return &StatusSeen{}
 	case TypeSelectPress:

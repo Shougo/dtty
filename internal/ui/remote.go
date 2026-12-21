@@ -43,6 +43,7 @@ type remote struct {
 	// The state of the last frame applied.
 	mouseTracking    bool
 	wheelSendsArrows bool
+	altScreen        bool
 	hasSelection     bool
 	autoscroll       int
 	passwordInput    bool
@@ -184,6 +185,7 @@ func (r *remote) Sync(s *screen.Screen) (bool, error) {
 		r.gen++
 		r.gridCW, r.gridCH = f.CellW, f.CellH
 		r.mouseTracking, r.wheelSendsArrows = f.MouseTracking, f.WheelSendsArrows
+		r.altScreen = f.AltScreen
 		r.hasSelection, r.autoscroll = f.HasSelection, f.Autoscroll
 		r.passwordInput = f.PasswordInput
 		if f.HasTitle {
@@ -341,6 +343,8 @@ func (r *remote) Mouse(e vt.MouseEvent, g vt.Geometry) bool {
 }
 
 func (r *remote) Scroll(delta int)       { r.send(&wire.Scroll{Delta: delta}) }
+func (r *remote) ScrollPrompt(n int)     { r.send(&wire.ScrollPrompt{N: n}) }
+func (r *remote) AltScreen() bool        { return r.altScreen }
 func (r *remote) StatusSeen()            { r.send(&wire.StatusSeen{}) }
 func (r *remote) MouseTracking() bool    { return r.mouseTracking }
 func (r *remote) WheelSendsArrows() bool { return r.wheelSendsArrows }

@@ -288,6 +288,19 @@ func (vt *Terminal) TakeBell() bool {
 // up, towards older lines).
 func (vt *Terminal) Scroll(delta int) { vt.t.ScrollViewportDelta(delta) }
 
+// ScrollPrompt moves the viewport by n shell prompts (negative: up, to
+// older ones), so that the prompt is its first row. Prompts are the rows
+// the shell marked with OSC 133. Without one in that direction the
+// viewport stays; a prompt on the active screen shows the active screen.
+func (vt *Terminal) ScrollPrompt(n int) { vt.t.ScrollViewportPrompt(n) }
+
+// AltScreen reports whether the alternate screen is shown: a full-screen
+// program such as Vim or less runs. It has no scrollback.
+func (vt *Terminal) AltScreen() bool {
+	scr, err := vt.t.ActiveScreen()
+	return err == nil && scr == ghostty.ScreenAlternate
+}
+
 // ScrollToBottom shows the active screen again.
 func (vt *Terminal) ScrollToBottom() { vt.t.ScrollViewportBottom() }
 

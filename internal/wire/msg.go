@@ -9,7 +9,7 @@ import (
 
 // Protocol is the number of this protocol. Hello carries it with the
 // build's version; either differing closes the connection.
-const Protocol = 1
+const Protocol = 2
 
 // Type is the first byte of a message.
 type Type uint8
@@ -27,6 +27,7 @@ const (
 	TypeFocus
 	TypeMouse
 	TypeScroll
+	TypeScrollPrompt
 	TypeStatusSeen
 	TypeSelectPress
 	TypeSelectDrag
@@ -77,6 +78,8 @@ func newMsg(t Type) Msg {
 		return &Mouse{}
 	case TypeScroll:
 		return &Scroll{}
+	case TypeScrollPrompt:
+		return &ScrollPrompt{}
 	case TypeStatusSeen:
 		return &StatusSeen{}
 	case TypeSelectPress:
@@ -260,6 +263,13 @@ type Scroll struct{ Delta int }
 func (*Scroll) Type() Type       { return TypeScroll }
 func (m *Scroll) put(e *encoder) { e.int(m.Delta) }
 func (m *Scroll) get(d *decoder) { m.Delta = d.int() }
+
+// ScrollPrompt moves the viewport by N shell prompts (negative: back).
+type ScrollPrompt struct{ N int }
+
+func (*ScrollPrompt) Type() Type       { return TypeScrollPrompt }
+func (m *ScrollPrompt) put(e *encoder) { e.int(m.N) }
+func (m *ScrollPrompt) get(d *decoder) { m.N = d.int() }
 
 // empty is the payload of messages with no fields.
 type empty struct{}

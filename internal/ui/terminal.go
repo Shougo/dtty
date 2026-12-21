@@ -61,9 +61,14 @@ type Terminal interface {
 	// Mouse reports a mouse event, if the program asked for it.
 	Mouse(e vt.MouseEvent, g vt.Geometry) bool
 	Scroll(delta int)
+	// ScrollPrompt moves the viewport by n shell prompts (negative: up).
+	ScrollPrompt(n int)
 	StatusSeen()
 
 	// Flags read while handling input.
+
+	// AltScreen is true while a full-screen program runs.
+	AltScreen() bool
 	MouseTracking() bool
 	WheelSendsArrows() bool
 	HasSelection() bool

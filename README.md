@@ -244,6 +244,7 @@ values in the file.
 | Middle click | paste the primary selection |
 | Click on a link | open it with `link.command` (the link is underlined while the pointer is over it) |
 | Shift+PageUp / Shift+PageDown, wheel | scroll back |
+| Ctrl+Shift+Up / Ctrl+Shift+Down | scroll to the previous / next shell prompt (see [Shell prompts](#shell-prompts-osc-133)); sent to the program on the alternate screen (Vim, less) |
 
 When a program asks for mouse events (Vim with `mouse=a`, tmux, htop),
 clicks, drags and the wheel go to it; hold Shift to select text, or to
@@ -462,6 +463,40 @@ leaves it in the title if the shell doesn't mark its prompts.
 ```sh
 for i in $(seq 0 10 100); do printf '\e]9;4;1;%d\e\\' $i; sleep 0.2; done
 printf '\e]9;4;0\e\\'
+```
+
+## Shell prompts (OSC 133)
+
+Ctrl+Shift+Up and Ctrl+Shift+Down (Ghostty's keys on Linux) put the
+previous or next prompt on the first row, so that a long output can be
+read from its command. Prompts that are on the last screen are not
+scrolled to: that screen is shown as it is.
+
+The shell has to mark its prompts with OSC 133; without marks the keys
+do nothing. Unlike Ghostty, dtty does not inject anything into the
+shell. With Ghostty installed, source its script, which also works with
+themes that rebuild the prompt (the path may differ):
+
+```sh
+# ~/.zshrc
+source /usr/share/ghostty/shell-integration/zsh/ghostty-integration
+# ~/.bashrc
+source /usr/share/ghostty/shell-integration/bash/ghostty.bash
+```
+
+Without it, for a prompt that is set once, at the end of the file:
+
+```zsh
+# ~/.zshrc
+PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
+_osc133_output() { print -n '\e]133;C\a' }
+preexec_functions+=(_osc133_output)
+```
+
+```bash
+# ~/.bashrc
+PS1='\[\e]133;A;redraw=last\a\]'$PS1'\[\e]133;B\a\]'
+PS0='\e]133;C\a'
 ```
 
 ## Layout

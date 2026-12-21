@@ -250,3 +250,41 @@ func TestCtrlShiftQWithoutSession(t *testing.T) {
 		t.Errorf("detached %v, screen:\n%s", detached, text)
 	}
 }
+
+// ctrlShiftArrow is Ctrl+Shift+Up or Ctrl+Shift+Down.
+func ctrlShiftArrow(k ghostty.Key, special SpecialKey) KeyPress {
+	const m = vt.ModCtrl | vt.ModShift
+	return KeyPress{Mods: m, Known: true, Special: special, Event: vt.KeyEvent{Key: k, Mods: m}}
+}
+
+var (
+	promptUp   = ctrlShiftArrow(ghostty.KeyArrowUp, KeyUp)
+	promptDown = ctrlShiftArrow(ghostty.KeyArrowDown, KeyDown)
+)
+
+// promptScript prints two commands with 30 lines of output each, marked
+// with OSC 133, and a prompt.
+const promptScript = `for c in one two; do
+printf '\033]133;A\007$ \033]133;B\007%s\r\n\033]133;C\007' $c
+i=0; while [ $i -lt 30 ]; do echo "$c $i"; i=$((i+1)); done
+done
+printf '\033]133;A\007$ \033]133;B\007ready'
+`
+
+func TestPromptKeys(t *testing.T) {
+	u, f := start(t, Options{Scrollback: 1000}, "sh", "-c", promptScript+`sleep 1`)
+	var tops []string
+	go func() {
+		time.Sleep(300 * time.Millisecond) // the output is there
+		for _, k := range []KeyPress{promptUp, promptUp, promptUp, promptDown} {
+			f.events <- func(u *UI) bool { return u.KeyDown(k) }
+			time.Sleep(100 * time.Millisecond)
+			f.events <- func(u *UI) bool { tops = append(tops, u.Screen().Text(0)); return false }
+		}
+	}()
+	run(t, u)
+	u.Close()
+	if got, want := strings.Join(tops, ","), "$ two,$ one,$ one,$ two"; got != want {
+		t.Errorf("top rows %s, want %s", got, want)
+	}
+}

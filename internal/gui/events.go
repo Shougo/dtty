@@ -109,6 +109,10 @@ func (a *App) keyDown(e event) bool {
 		special = ui.KeyPageUp
 	case C.SDLK_PAGEDOWN:
 		special = ui.KeyPageDown
+	case C.SDLK_UP:
+		special = ui.KeyUp
+	case C.SDLK_DOWN:
+		special = ui.KeyDown
 	}
 	return a.u.KeyDown(ui.KeyPress{
 		Event: ev, Known: known, Mods: mods(e.mod),

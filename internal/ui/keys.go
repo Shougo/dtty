@@ -18,6 +18,8 @@ const (
 	KeyInsert
 	KeyPageUp
 	KeyPageDown
+	KeyUp
+	KeyDown
 )
 
 // KeyPress is a key pressed or repeated.
@@ -107,6 +109,12 @@ func (u *UI) KeyDown(k KeyPress) bool {
 		return true
 	case shift && !chord && k.Special == KeyPageDown:
 		u.scrollBy(u.scr.Height / 2)
+		return true
+	case ctrlShift && k.Special == KeyUp && !u.t.AltScreen():
+		u.scrollPrompt(-1)
+		return true
+	case ctrlShift && k.Special == KeyDown && !u.t.AltScreen():
+		u.scrollPrompt(1)
 		return true
 	}
 
@@ -198,5 +206,12 @@ func (u *UI) paste(text string) {
 
 func (u *UI) scrollBy(rows int) {
 	u.t.Scroll(rows)
+	u.TerminalChanged()
+}
+
+// scrollPrompt moves the view to the previous (-1) or next (1) shell
+// prompt.
+func (u *UI) scrollPrompt(n int) {
+	u.t.ScrollPrompt(n)
 	u.TerminalChanged()
 }

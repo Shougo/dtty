@@ -66,6 +66,8 @@ func (s *Session) Mouse(e vt.MouseEvent, g vt.Geometry) bool {
 }
 
 func (s *Session) Scroll(delta int)       { s.term.Scroll(delta) }
+func (s *Session) ScrollPrompt(n int)     { s.term.ScrollPrompt(n) }
+func (s *Session) AltScreen() bool        { return s.term.AltScreen() }
 func (s *Session) StatusSeen()            { s.term.StatusSeen() }
 func (s *Session) MouseTracking() bool    { return s.term.MouseTracking() }
 func (s *Session) WheelSendsArrows() bool { return s.term.WheelSendsArrows() }

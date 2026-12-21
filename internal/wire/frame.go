@@ -26,6 +26,7 @@ type Frame struct {
 	// Flags the client reads while handling input (4.5).
 	MouseTracking    bool
 	WheelSendsArrows bool
+	AltScreen        bool
 	HasSelection     bool
 	Autoscroll       int
 
@@ -64,6 +65,7 @@ const (
 	fPasswordInput
 	fMouseTracking
 	fWheelSendsArrows
+	fAltScreen
 	fHasSelection
 	fHasTitle
 	fBell
@@ -88,6 +90,7 @@ func (m *Frame) put(e *encoder) {
 	set(m.PasswordInput, fPasswordInput)
 	set(m.MouseTracking, fMouseTracking)
 	set(m.WheelSendsArrows, fWheelSendsArrows)
+	set(m.AltScreen, fAltScreen)
 	set(m.HasSelection, fHasSelection)
 	set(m.HasTitle, fHasTitle)
 	set(m.Bell, fBell)
@@ -140,6 +143,7 @@ func (m *Frame) get(d *decoder) {
 	m.PasswordInput = f&fPasswordInput != 0
 	m.MouseTracking = f&fMouseTracking != 0
 	m.WheelSendsArrows = f&fWheelSendsArrows != 0
+	m.AltScreen = f&fAltScreen != 0
 	m.HasSelection = f&fHasSelection != 0
 	m.HasTitle = f&fHasTitle != 0
 	m.Bell = f&fBell != 0

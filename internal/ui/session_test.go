@@ -256,3 +256,34 @@ func TestSessionVersionMismatch(t *testing.T) {
 		t.Errorf("New: %v", err)
 	}
 }
+
+// Ctrl+Shift+Up and Down move between prompts, for every client of a
+// session as the scrollback position is shared.
+func TestSessionPromptKeys(t *testing.T) {
+	path, _ := startDaemon(t, "sh", "-c", promptScript+`exec cat`)
+	a := attach(t, path, 40, 10)
+	b := attach(t, path, 40, 10)
+	a.until("the last prompt", shows("$ ready"))
+	press := func(k KeyPress) { a.f.events <- func(u *UI) bool { return u.KeyDown(k) } }
+	top := func(s string) func(u *UI) bool {
+		return func(u *UI) bool { return u.Screen().Text(0) == s }
+	}
+	press(promptUp)
+	a.until("two at the top", top("$ two"))
+	b.until("two at the top in b", top("$ two"))
+	press(promptUp)
+	a.until("one at the top", top("$ one"))
+	press(promptDown)
+	a.until("two at the top again", top("$ two"))
+	press(promptDown)
+	a.until("the last prompt again", shows("$ ready"))
+}
+
+// On the alternate screen the keys go to the program.
+func TestSessionPromptKeysOnAltScreen(t *testing.T) {
+	path, _ := startDaemon(t, "sh", "-c", `stty raw -echo; printf '\033[?1049hfull'; exec cat -v`)
+	a := attach(t, path, 40, 10)
+	a.until("the program", func(u *UI) bool { return shows("full")(u) && u.t.AltScreen() })
+	a.f.events <- func(u *UI) bool { return u.KeyDown(promptUp) }
+	a.until("the key in the program", shows("^[[1;6A"))
+}

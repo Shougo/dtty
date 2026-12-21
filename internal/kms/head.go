@@ -304,6 +304,10 @@ func (h *head) key(k xkb.Key, repeat bool) bool {
 			special = ui.KeyPageUp
 		case xkb.SymPageDown:
 			special = ui.KeyPageDown
+		case xkb.SymUp:
+			special = ui.KeyUp
+		case xkb.SymDown:
+			special = ui.KeyDown
 		}
 		// The text comes with the key: nothing follows it, unlike SDL's
 		// text events.

@@ -109,6 +109,7 @@ type state struct {
 	passwordInput        bool
 	mouseTracking        bool
 	wheelSendsArrows     bool
+	altScreen            bool
 	hasSelection         bool
 	autoscroll           int
 }
@@ -475,6 +476,8 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 		sent = d.sess.Mouse(e, g)
 	case *wire.Scroll:
 		d.sess.Scroll(m.Delta)
+	case *wire.ScrollPrompt:
+		d.sess.ScrollPrompt(m.N)
 	case *wire.StatusSeen:
 		d.sess.StatusSeen()
 	case *wire.SelectPress:
@@ -588,6 +591,7 @@ func (d *Daemon) sync(now time.Time) {
 		passwordInput:    d.scr.PasswordInput,
 		mouseTracking:    d.sess.MouseTracking(),
 		wheelSendsArrows: d.sess.WheelSendsArrows(),
+		altScreen:        d.sess.AltScreen(),
 		hasSelection:     d.sess.HasSelection(),
 		autoscroll:       d.sess.Autoscroll(),
 	}
@@ -647,6 +651,7 @@ func (d *Daemon) push(c *client) {
 		PasswordInput:    s.passwordInput,
 		MouseTracking:    s.mouseTracking,
 		WheelSendsArrows: s.wheelSendsArrows,
+		AltScreen:        s.altScreen,
 		HasSelection:     s.hasSelection,
 		Autoscroll:       s.autoscroll,
 	}

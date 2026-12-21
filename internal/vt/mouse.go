@@ -147,8 +147,7 @@ func (vt *Terminal) EncodeMouse(e MouseEvent, g Geometry) ([]byte, error) {
 // did not ask for mouse events, with alternate scroll mode (1007) on, as
 // it is by default.
 func (vt *Terminal) WheelSendsArrows() bool {
-	scr, err := vt.t.ActiveScreen()
-	if err != nil || scr != ghostty.ScreenAlternate {
+	if !vt.AltScreen() {
 		return false
 	}
 	on, err := vt.t.Mode(ghostty.ModeMouseAlternateScroll)
