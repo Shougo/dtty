@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,8 +23,7 @@ func BuildVersion() string {
 	return versionString(Version, bi) + " libghostty-vt " + vt.LibraryVersion()
 }
 
-// SessionFlags are what -session and -daemon need from the command
-// line.
+// SessionFlags are the command line of a client that its daemon gets too.
 type SessionFlags struct {
 	// Config, Term and Command (from -e) are passed to a daemon that
 	// is started, so that it runs what this client would.
@@ -52,12 +52,8 @@ func (f SessionFlags) args() []string {
 // its daemon (-daemon name) if it has none. The daemon is started in a
 // session of its own, with its output in daemon.LogPath(name), and
 // outlives this process.
-func ConnectSession(name string, f SessionFlags) (*ui.Options, error) {
-	conn, err := daemon.Connect(name, func() error { return spawnDaemon(name, f.args()) })
-	if err != nil {
-		return nil, err
-	}
-	return &ui.Options{Conn: conn, Version: BuildVersion()}, nil
+func ConnectSession(name string, f SessionFlags) (net.Conn, error) {
+	return daemon.Connect(name, func() error { return spawnDaemon(name, f.args()) })
 }
 
 func spawnDaemon(name string, args []string) error {
