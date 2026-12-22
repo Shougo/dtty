@@ -3,8 +3,8 @@
 // drawing. It also turns keys, pastes and focus changes into the bytes
 // the program expects, following the modes the program has set.
 //
-// A Terminal is not safe for concurrent use: dtty uses it from the main
-// (SDL) thread only.
+// A Terminal is not safe for concurrent use: package session guards it
+// with a lock.
 package vt
 
 import (
@@ -101,6 +101,24 @@ type Terminal struct {
 // New creates a terminal of the given size.
 func New(opt Options) (*Terminal, error) {
 	vt := &Terminal{out: opt.Out, selColor: opt.Selection}
+	if err := vt.init(opt); err != nil {
+		vt.Close()
+		return nil, err
+	}
+	if err := vt.setupImages(); err != nil {
+		// A libghostty built without Kitty graphics: run without images.
+		fmt.Fprintln(os.Stderr, "dtty: images disabled:", err)
+		if vt.imgIt != nil {
+			vt.imgIt.Close()
+			vt.imgIt = nil
+		}
+	}
+	return vt, nil
+}
+
+// init creates the libghostty objects and sets the defaults. After an
+// error, Close frees what was created.
+func (vt *Terminal) init(opt Options) error {
 	opts := []ghostty.TerminalOption{
 		ghostty.WithSize(uint16(opt.Cols), uint16(opt.Rows)),
 		ghostty.WithMaxScrollbackLines(opt.Scrollback),
@@ -123,62 +141,42 @@ func New(opt Options) (*Terminal, error) {
 	}
 	var err error
 	if vt.t, err = ghostty.NewTerminal(opts...); err != nil {
-		return nil, err
+		return err
 	}
 	if vt.rs, err = ghostty.NewRenderState(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if vt.ri, err = ghostty.NewRenderStateRowIterator(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if vt.rc, err = ghostty.NewRenderStateRowCells(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if vt.enc, err = ghostty.NewKeyEncoder(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if vt.kev, err = ghostty.NewKeyEvent(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if vt.sel, err = newSelection(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if vt.mouse, err = newMouse(); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if err := vt.setColors(opt.Colors); err != nil {
-		vt.Close()
-		return nil, err
+		return err
 	}
 	if opt.CursorStyle != nil {
 		st := ghosttyCursorStyle(*opt.CursorStyle)
 		if err := vt.t.SetDefaultCursorStyle(&st); err != nil {
-			vt.Close()
-			return nil, err
+			return err
 		}
 	}
 	if opt.CursorBlink != nil {
-		if err := vt.t.SetDefaultCursorBlink(opt.CursorBlink); err != nil {
-			vt.Close()
-			return nil, err
-		}
+		return vt.t.SetDefaultCursorBlink(opt.CursorBlink)
 	}
-	if err := vt.setupImages(); err != nil {
-		// A libghostty built without Kitty graphics: run without images.
-		fmt.Fprintln(os.Stderr, "dtty: images disabled:", err)
-		if vt.imgIt != nil {
-			vt.imgIt.Close()
-			vt.imgIt = nil
-		}
-	}
-	return vt, nil
+	return nil
 }
 
 func toRGB(c screen.Color) ghostty.ColorRGB {
