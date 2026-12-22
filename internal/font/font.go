@@ -789,6 +789,9 @@ func (s *Set) render(text string, style Style, cells int, spill bool) *Glyph {
 	if base == utf8.RuneError || base == ' ' || text == "" {
 		return empty
 	}
+	if cells == 1 && isBraille(text) {
+		return s.braille(base)
+	}
 	f, primary := s.faceFor(base, style, cells, isEmoji(text))
 	if f == nil {
 		return empty
