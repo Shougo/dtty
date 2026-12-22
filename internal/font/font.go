@@ -289,6 +289,10 @@ type Set struct {
 	fall    map[fallKey]*face
 	emoji   map[rune]*face // emojiFace
 	glyphs  map[glyphKey]*Glyph
+	// ascii are the glyphs of one-byte texts in one cell, by style:
+	// nearly every cell of a screen. Looking them up in glyphs, which
+	// hashes the text, took most of the time of painting a row.
+	ascii [(Bold | Italic) + 1][utf8.RuneSelf]*Glyph
 
 	// Cell geometry in pixels.
 	CellW, CellH int
@@ -678,6 +682,13 @@ const maxFallbacks = 4
 // content of one grid cell: a base character optionally followed by
 // combining characters. The result is cached.
 func (s *Set) Glyph(text string, style Style, cells int) *Glyph {
+	if len(text) == 1 && cells == 1 && text[0] < utf8.RuneSelf {
+		g := &s.ascii[style&(Bold|Italic)][text[0]]
+		if *g == nil {
+			*g = s.cached(glyphKey{text, style, cells, false})
+		}
+		return *g
+	}
 	return s.cached(glyphKey{text, style, cells, false})
 }
 

@@ -25,7 +25,7 @@ type Painter interface {
 	DrawImage(b *screen.Bitmap, src FRect, dst image.Rectangle)
 }
 
-func styleOf(c screen.Cell) font.Style {
+func styleOf(c *screen.Cell) font.Style {
 	var s font.Style
 	if c.Bold {
 		s |= font.Bold
@@ -77,7 +77,9 @@ func RowBackground(p Painter, s *screen.Screen, f *font.Set, row int, skipDefaul
 // RowText paints the text and decorations of a row.
 func RowText(p Painter, s *screen.Screen, f *font.Set, row int) {
 	y := row * f.CellH
-	for col, c := range s.Row(row) {
+	cells := s.Row(row)
+	for col := range cells {
+		c := &cells[col]
 		if c.Width == 0 || c.Invisible {
 			continue
 		}
@@ -91,7 +93,9 @@ func RowText(p Painter, s *screen.Screen, f *font.Set, row int) {
 		}
 		if c.Underline == screen.UnderlineNone && s.InLink(row, col) {
 			// The link under the pointer, as Alacritty shows it.
-			c.Underline, c.SP = screen.UnderlineSingle, fg
+			linked := *c
+			linked.Underline, linked.SP = screen.UnderlineSingle, fg
+			c = &linked
 		}
 		decorate(p, f, c, x, y, c.Width*f.CellW, fg)
 	}
@@ -108,14 +112,15 @@ func glyph(s *screen.Screen, f *font.Set, row, col int) *font.Glyph {
 
 // spillGlyph is glyph, also reporting how many cells the bitmap covers.
 func spillGlyph(s *screen.Screen, f *font.Set, row, col int) (*font.Glyph, int) {
-	c := s.Cell(row, col)
+	cells := s.Row(row)
+	c := &cells[col]
 	w := max(1, c.Width)
 	if blank(c.Text) {
 		return nil, w
 	}
 	g := f.Glyph(c.Text, styleOf(c), w)
-	if g.Wide && col+1 < s.Width {
-		if n := s.Cell(row, col+1); n.Width == 1 && blank(n.Text) {
+	if g.Wide && col+1 < len(cells) {
+		if n := &cells[col+1]; n.Width == 1 && blank(n.Text) {
 			return f.Spill(c.Text, styleOf(c)), 2
 		}
 	}
@@ -126,7 +131,7 @@ func blank(text string) bool { return text == "" || text == " " }
 
 // decorate draws underlines, strikethrough and overline inside the cell
 // box.
-func decorate(p Painter, f *font.Set, c screen.Cell, x, y, w int, fg screen.Color) {
+func decorate(p Painter, f *font.Set, c *screen.Cell, x, y, w int, fg screen.Color) {
 	if c.Underline == screen.UnderlineNone && !c.Strike && !c.Overline {
 		return
 	}
