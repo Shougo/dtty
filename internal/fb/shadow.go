@@ -103,6 +103,11 @@ func (sh *Shadow) Paint(s *screen.Screen, f *font.Set) []image.Rectangle {
 func (sh *Shadow) paintRow(s *screen.Screen, f *font.Set, r int, band image.Rectangle) {
 	p := sh.p
 	p.Clip = band
+	if len(s.Images) == 0 {
+		// Nothing goes between the layers: each pixel is filled once.
+		paint.Row(p, s, f, r)
+		return
+	}
 	p.FillRect(band.Min.X, band.Min.Y, band.Dx(), band.Dy(), s.DefaultBG)
 	paint.Images(p, s, f, screen.ImageBelowBackground)
 	paint.RowBackground(p, s, f, r, true)

@@ -205,3 +205,21 @@ func TestComposer(t *testing.T) {
 		}
 	})
 }
+
+// TestBlend compares blend with the division it stands for: every
+// channel value over every other at every alpha.
+func TestBlend(t *testing.T) {
+	want := func(s, a, d uint32) uint32 { return (s*a + d*(255-a)) / 255 }
+	for a := range uint32(256) {
+		for s := range uint32(256) {
+			for d := range uint32(256) {
+				// Different values in the three channels: none may leak
+				// into another.
+				got := blend(spread(s<<16|d<<8|(255-s)), a, d<<16|s<<8|(255-d))
+				if w := want(s, a, d)<<16 | want(d, a, s)<<8 | want(255-s, a, 255-d); got != w {
+					t.Fatalf("s %d, a %d, d %d: %06x, want %06x", s, a, d, got, w)
+				}
+			}
+		}
+	}
+}

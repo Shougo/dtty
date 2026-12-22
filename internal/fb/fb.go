@@ -35,6 +35,11 @@ func (c *Canvas) At(x, y int) screen.Color {
 	return screen.Color(c.Pix[y*c.Stride+x] & 0xffffff)
 }
 
+// row returns the pixels x0 to x1 (exclusive) of row y.
+func (c *Canvas) row(y, x0, x1 int) []uint32 {
+	return c.Pix[y*c.Stride+x0 : y*c.Stride+x1]
+}
+
 // CopyFrom copies the rectangle r of src, which has the same size, into
 // c.
 func (c *Canvas) CopyFrom(src *Canvas, r image.Rectangle) {
@@ -43,7 +48,7 @@ func (c *Canvas) CopyFrom(src *Canvas, r image.Rectangle) {
 		return
 	}
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		copy(c.Pix[y*c.Stride+r.Min.X:y*c.Stride+r.Max.X], src.Pix[y*src.Stride+r.Min.X:y*src.Stride+r.Max.X])
+		copy(c.row(y, r.Min.X, r.Max.X), src.row(y, r.Min.X, r.Max.X))
 	}
 }
 
@@ -53,6 +58,10 @@ func (c *Canvas) CopyFrom(src *Canvas, r image.Rectangle) {
 type Painter struct {
 	C    *Canvas
 	Clip image.Rectangle
+
+	// line is scratch for FillRect. The first row of the rectangle
+	// cannot serve: reading a mapped dumb buffer is very slow.
+	line []uint32
 }
 
 // NewPainter returns a painter for the whole canvas.
@@ -69,22 +78,47 @@ func (p *Painter) FillRect(x, y, w, h int, c screen.Color) {
 		return
 	}
 	v := uint32(c) & 0xffffff
-	for yy := r.Min.Y; yy < r.Max.Y; yy++ {
-		row := p.C.Pix[yy*p.C.Stride+r.Min.X : yy*p.C.Stride+r.Max.X]
-		for i := range row {
-			row[i] = v
+	if r.Dx() < wideFill {
+		for yy := r.Min.Y; yy < r.Max.Y; yy++ {
+			row := p.C.row(yy, r.Min.X, r.Max.X)
+			for i := range row {
+				row[i] = v
+			}
 		}
+		return
+	}
+	if len(p.line) < r.Dx() {
+		p.line = make([]uint32, p.C.W)
+	}
+	line := p.line[:r.Dx()]
+	for i := range line {
+		line[i] = v
+	}
+	for yy := r.Min.Y; yy < r.Max.Y; yy++ {
+		copy(p.C.row(yy, r.Min.X, r.Max.X), line)
 	}
 }
 
-// blend mixes s over d with alpha a (0..255), per channel, as
+// wideFill is how wide a rectangle must be, in pixels, to be filled by
+// copying a line of the color, which is faster than writing each pixel.
+const wideFill = 64
+
+// spread puts the channels of an XRGB8888 pixel 16 bits apart, so that
+// one multiplication scales all three.
+func spread(c uint32) uint64 {
+	return uint64(c&0xff0000)<<16 | uint64(c&0xff00)<<8 | uint64(c&0xff)
+}
+
+// blend mixes the spread color s over the pixel d with alpha a (0..255):
+// (s*a + d*(255-a)) / 255 for each channel, rounded down, as
 // paint.ImagePainter does.
-func blend(sr, sg, sb, a, d uint32) uint32 {
-	ia := 255 - a
-	r := (sr*a + (d>>16&0xff)*ia) / 255
-	g := (sg*a + (d>>8&0xff)*ia) / 255
-	b := (sb*a + (d&0xff)*ia) / 255
-	return r<<16 | g<<8 | b
+func blend(s uint64, a, d uint32) uint32 {
+	const ones, low = 0x0001_0001_0001, 0x00ff_00ff_00ff
+	// Each channel is at most 255*255 and stays in its 16 bits. For such
+	// x, x/255 is (x + 1 + x/256) / 256.
+	x := s*uint64(a) + spread(d)*uint64(255-a)
+	x = (x + ones + x>>8&low) >> 8 & low
+	return uint32(x>>16&0xff0000 | x>>8&0xff00 | x&0xff)
 }
 
 // DrawGlyph implements paint.Painter.
@@ -93,25 +127,50 @@ func (p *Painter) DrawGlyph(g *font.Glyph, x, y int, c screen.Color) {
 	if r.Empty() {
 		return
 	}
-	fr, fg, fb := uint32(c>>16&0xff), uint32(c>>8&0xff), uint32(c&0xff)
+	if g.RGBA != nil {
+		p.drawColorGlyph(g, x, y, r)
+		return
+	}
+	v := uint32(c) & 0xffffff
+	s := spread(v)
 	for py := r.Min.Y; py < r.Max.Y; py++ {
-		gy := py - y
-		row := p.C.Pix[py*p.C.Stride:]
-		for px := r.Min.X; px < r.Max.X; px++ {
-			gx := px - x
-			a := uint32(g.Pix[gy*g.Stride+gx])
-			sr, sg, sb := fr, fg, fb
-			if g.RGBA != nil {
-				// A color glyph (emoji) keeps its own colors.
-				o := (gy*g.W + gx) * 4
-				sr, sg, sb, a = uint32(g.RGBA[o]), uint32(g.RGBA[o+1]), uint32(g.RGBA[o+2]), uint32(g.RGBA[o+3])
+		row := p.C.row(py, r.Min.X, r.Max.X)
+		o := (py-y)*g.Stride + r.Min.X - x
+		cover := g.Pix[o : o+len(row)]
+		for i, a := range cover {
+			switch a {
+			case 0:
+			case 255:
+				row[i] = v
+			default:
+				row[i] = blend(s, uint32(a), row[i])
 			}
-			if a == 0 {
-				continue
-			}
-			row[px] = blend(sr, sg, sb, a, row[px])
 		}
 	}
+}
+
+// drawColorGlyph draws the part r of a color glyph (emoji) at (x, y),
+// which keeps its own colors.
+func (p *Painter) drawColorGlyph(g *font.Glyph, x, y int, r image.Rectangle) {
+	for py := r.Min.Y; py < r.Max.Y; py++ {
+		row := p.C.row(py, r.Min.X, r.Max.X)
+		o := ((py-y)*g.W + r.Min.X - x) * 4
+		drawRGBA(row, g.RGBA[o:o+4*len(row)])
+	}
+}
+
+// drawRGBA blends straight-alpha pixels over row.
+func drawRGBA(row []uint32, pix []byte) {
+	for i := range row {
+		if q := pix[4*i : 4*i+4 : 4*i+4]; q[3] != 0 {
+			row[i] = blendRGBA(q, row[i])
+		}
+	}
+}
+
+// blendRGBA blends a straight-alpha pixel over d.
+func blendRGBA(q []byte, d uint32) uint32 {
+	return blend(uint64(q[0])<<32|uint64(q[1])<<16|uint64(q[2]), uint32(q[3]), d)
 }
 
 // DrawImage implements paint.Painter, with nearest-neighbor scaling.
@@ -127,11 +186,9 @@ func (p *Painter) DrawImage(b *screen.Bitmap, src paint.FRect, dst image.Rectang
 		for x := r.Min.X; x < r.Max.X; x++ {
 			bx := min(b.W-1, max(0, int(src.X+(float32(x-dst.Min.X)+0.5)*sx)))
 			o := (by*b.W + bx) * 4
-			a := uint32(b.Pix[o+3])
-			if a == 0 {
-				continue
+			if q := b.Pix[o : o+4 : o+4]; q[3] != 0 {
+				row[x] = blendRGBA(q, row[x])
 			}
-			row[x] = blend(uint32(b.Pix[o]), uint32(b.Pix[o+1]), uint32(b.Pix[o+2]), a, row[x])
 		}
 	}
 }
