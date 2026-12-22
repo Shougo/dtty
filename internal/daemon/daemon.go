@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Shougo/dtty/internal/link"
+	"github.com/Shougo/dtty/internal/pace"
 	"github.com/Shougo/dtty/internal/screen"
 	"github.com/Shougo/dtty/internal/session"
 	"github.com/Shougo/dtty/internal/vt"
@@ -35,25 +36,6 @@ type Options struct {
 	// Log receives errors and connections, or nil.
 	Log io.Writer
 }
-
-// Frame coalescing, as the UI does it standalone (ui.quietMs and so
-// on): after output, wait until the program has been quiet for quiet,
-// but no longer than maxDelay; output soon after input is sent at once.
-const (
-	quiet     = 4 * time.Millisecond
-	maxDelay  = 16 * time.Millisecond
-	inputEcho = 50 * time.Millisecond
-)
-
-// The pty's mode is read for password input on output and input, and
-// then every passwordPoll for passwordWatch (as ui does).
-const (
-	passwordPoll  = 200 * time.Millisecond
-	passwordWatch = 2 * time.Second
-)
-
-// minFrameInterval is the shortest time between two animation frames.
-const minFrameInterval = 8 * time.Millisecond
 
 // defaultCell is the cell size in pixels until a client sends its own.
 var defaultCell = [2]int{8, 16}
@@ -92,12 +74,12 @@ type Daemon struct {
 	nextID    uint64
 	clipboard *wire.Clipboard
 
-	start                   time.Time
-	termDirty               bool
-	dirtyAt, quietAt        time.Time
-	inputAt                 time.Time
-	passwordAt, passwordEnd time.Time
-	animAt                  time.Time
+	start            time.Time
+	termDirty        bool
+	dirtyAt, quietAt time.Time
+	inputAt          time.Time
+	animAt           time.Time
+	password         pace.PasswordWatch
 }
 
 // state is what a frame carries besides rows, title, bell and images.
@@ -206,24 +188,20 @@ func (d *Daemon) Run() error {
 				if !d.termDirty {
 					d.termDirty, d.dirtyAt = true, now
 				}
-				d.quietAt = now.Add(quiet)
-				d.watchPassword(now)
+				d.quietAt = now.Add(pace.Quiet)
+				d.password.Start(now)
 			}
 		}
 		sync := input
-		if d.termDirty && (now.Sub(d.inputAt) < inputEcho || !now.Before(d.quietAt) ||
-			!now.Before(d.dirtyAt.Add(maxDelay))) {
+		if d.termDirty && (now.Sub(d.inputAt) < pace.InputEcho || !now.Before(d.quietAt) ||
+			!now.Before(d.dirtyAt.Add(pace.MaxDelay))) {
 			sync = true
 		}
-		if due(d.animAt, now) {
+		if pace.Due(d.animAt, now) {
 			d.animAt = time.Time{}
 			sync = true
 		}
-		if due(d.passwordAt, now) {
-			d.passwordAt = time.Time{}
-			if now.Before(d.passwordEnd) {
-				d.passwordAt = now.Add(passwordPoll)
-			}
+		if d.password.Due(now) {
 			sync = true // reads the mode
 		}
 		if sync {
@@ -268,22 +246,12 @@ func (d *Daemon) wait() (wake bool, events []event, stop bool) {
 	}
 }
 
-func due(t, now time.Time) bool { return !t.IsZero() && !now.Before(t) }
-
 // nextTimer returns when Run must look again without an event.
 func (d *Daemon) nextTimer() (time.Time, bool) {
-	var next time.Time
-	add := func(t time.Time) {
-		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
-			next = t
-		}
-	}
+	next := pace.Earliest(d.animAt, d.password.Next())
 	if d.termDirty {
-		add(d.quietAt)
-		add(d.dirtyAt.Add(maxDelay))
+		next = pace.Earliest(next, d.quietAt, d.dirtyAt.Add(pace.MaxDelay))
 	}
-	add(d.animAt)
-	add(d.passwordAt)
 	return next, !next.IsZero()
 }
 
@@ -527,7 +495,7 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 	}
 	if sent {
 		d.inputAt = now
-		d.watchPassword(now)
+		d.password.Start(now)
 	}
 	return true
 }
@@ -535,15 +503,6 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 func (d *Daemon) logErr(what string, err error) {
 	if err != nil {
 		d.logf("%s: %v", what, err)
-	}
-}
-
-// watchPassword reads the pty's mode at the next sync, and every
-// passwordPoll until passwordWatch from now.
-func (d *Daemon) watchPassword(now time.Time) {
-	d.passwordEnd = now.Add(passwordWatch)
-	if d.passwordAt.IsZero() {
-		d.passwordAt = now.Add(passwordPoll)
 	}
 }
 
@@ -613,10 +572,7 @@ func (d *Daemon) animate(now time.Time) {
 		d.animAt = time.Time{}
 		return
 	}
-	d.animAt = d.start.Add(next)
-	if soon := now.Add(minFrameInterval); d.animAt.Before(soon) {
-		d.animAt = soon
-	}
+	d.animAt = pace.AnimationFrame(d.start.Add(next), now)
 }
 
 // updateBitmapIDs gives an id to each bitmap on screen, keeping the ids

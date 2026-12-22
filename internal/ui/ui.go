@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Shougo/dtty/internal/font"
+	"github.com/Shougo/dtty/internal/pace"
 	"github.com/Shougo/dtty/internal/paint"
 	"github.com/Shougo/dtty/internal/screen"
 	"github.com/Shougo/dtty/internal/session"
@@ -175,10 +176,9 @@ type UI struct {
 	// blinkAt is when it next changes (zero: not blinking).
 	blinkOff bool
 	blinkAt  time.Time
-	// passwordAt is when to look at the pty's mode again for password
-	// input, until passwordUntil (see watchPassword).
-	passwordAt    time.Time
-	passwordUntil time.Time
+	// password times the looks at the pty's mode for password input (see
+	// watchPassword).
+	password pace.PasswordWatch
 
 	// pending is a key press waiting for its text (see KeyDown), to be
 	// encoded together.
@@ -365,18 +365,6 @@ func (u *UI) RefreshAfterResize() {
 		now.Add(33*time.Millisecond), now.Add(50*time.Millisecond))
 }
 
-// Frame coalescing, as in ng: after output arrives, wait until the
-// program has been quiet for quietMs before presenting, but never longer
-// than maxDelay (one 60 Hz frame), so that one change written in several
-// pieces is shown once.
-const (
-	quietMs  = 4
-	maxDelay = 16 * time.Millisecond
-	// inputEcho is how long after input output is taken as its answer
-	// and presented without coalescing.
-	inputEcho = 50 * time.Millisecond
-)
-
 // Run handles events until the program exits or the platform asks to
 // quit.
 func (u *UI) Run() error {
@@ -425,30 +413,24 @@ func (u *UI) timers() {
 		u.p.PaintDirty()
 		present = true
 	}
-	if due(u.mouse.autoscrollAt, now) {
+	if pace.Due(u.mouse.autoscrollAt, now) {
 		u.autoscroll()
 		present = true
 	}
-	if due(u.blinkAt, now) {
+	if pace.Due(u.blinkAt, now) {
 		u.blinkOff = !u.blinkOff
 		u.blinkAt = now.Add(cursorBlinkInterval)
 		present = true
 	}
-	if due(u.passwordAt, now) {
-		u.passwordAt = time.Time{}
-		if now.Before(u.passwordUntil) {
-			u.passwordAt = now.Add(passwordPoll)
-		}
-		if u.checkPassword() {
-			present = true
-		}
+	if u.password.Due(now) && u.checkPassword() {
+		present = true
 	}
-	if due(u.animAt, now) {
+	if pace.Due(u.animAt, now) {
 		u.animAt = time.Time{}
 		u.TerminalChanged() // animates, then copies the new frames
 		present = true
 	}
-	if due(u.toastUntil, now) {
+	if pace.Due(u.toastUntil, now) {
 		u.toast, u.toastUntil = "", time.Time{}
 		present = true
 	}
@@ -458,19 +440,11 @@ func (u *UI) timers() {
 	}
 }
 
-// due reports whether the timer t is set and has expired.
-func due(t, now time.Time) bool { return !t.IsZero() && !now.Before(t) }
-
 // nextTimer returns the earliest pending timer, or false for none.
 func (u *UI) nextTimer() (time.Time, bool) {
-	var next time.Time
-	for _, t := range []time.Time{u.mouse.autoscrollAt, u.blinkAt, u.toastUntil, u.animAt, u.passwordAt} {
-		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
-			next = t
-		}
-	}
-	if len(u.refreshAt) > 0 && (next.IsZero() || u.refreshAt[0].Before(next)) {
-		next = u.refreshAt[0]
+	next := pace.Earliest(u.mouse.autoscrollAt, u.blinkAt, u.toastUntil, u.animAt, u.password.Next())
+	if len(u.refreshAt) > 0 {
+		next = pace.Earliest(next, u.refreshAt[0])
 	}
 	return next, !next.IsZero()
 }
@@ -511,27 +485,13 @@ func (u *UI) updateBlink() {
 	}
 }
 
-// passwordPoll is how often the pty's mode is read while watching for
-// password input (Ghostty reads it every 200 ms, all the time).
-const passwordPoll = 200 * time.Millisecond
-
-// passwordWatch is how long after the last output or input the pty's
-// mode is still read. A program changes the mode around its output (the
-// prompt) or the user's input (the Enter that ends the password), so an
-// idle terminal need not wake up for it.
-const passwordWatch = 2 * time.Second
-
-// watchPassword looks at the pty's mode now, and again every
-// passwordPoll for passwordWatch. It is called on output and input.
+// watchPassword looks at the pty's mode now, and again for a while (see
+// pace.PasswordWatch). It is called on output and input.
 func (u *UI) watchPassword() {
 	if u.checkPassword() {
 		u.drawn = true
 	}
-	now := time.Now()
-	u.passwordUntil = now.Add(passwordWatch)
-	if u.passwordAt.IsZero() {
-		u.passwordAt = now.Add(passwordPoll)
-	}
+	u.password.Start(time.Now())
 }
 
 // checkPassword updates the padlock cursor from the pty's mode and
@@ -558,8 +518,8 @@ func (u *UI) resetBlink() {
 	}
 }
 
-// coalesce handles the events that follow a paint within quietMs of each
-// other, for at most maxDelay, so that they are presented together.
+// coalesce handles the events that follow a paint within pace.Quiet of each
+// other, for at most pace.MaxDelay, so that they are presented together.
 //
 // Output soon after input (echo, an editor's answer to a key) is
 // presented at once instead: under ntw the wait made a typed character
@@ -572,14 +532,14 @@ func (u *UI) resetBlink() {
 // (5 to 6 % of the CPU time with many small writes, as the sgr and
 // cursor benches had). The lock is taken only to handle other events.
 func (u *UI) coalesce() (present, closed bool) {
-	if time.Since(u.inputAt) < inputEcho {
+	if time.Since(u.inputAt) < pace.InputEcho {
 		return false, false
 	}
-	deadline := time.Now().Add(maxDelay)
+	deadline := time.Now().Add(pace.MaxDelay)
 	u.t.Unlock()
 	defer u.t.Lock()
 	for time.Now().Before(deadline) {
-		ev, got := u.p.Wait(quietMs)
+		ev, got := u.p.Wait(int(pace.Quiet / time.Millisecond))
 		if !got {
 			break
 		}
@@ -759,10 +719,6 @@ func (u *UI) Focus(focused bool) {
 	u.updateBlink()
 }
 
-// minFrameInterval is the shortest time between two animation frames
-// (libghostty asks for no less than a display refresh, 8 ms at 120 Hz).
-const minFrameInterval = 8 * time.Millisecond
-
 // animate moves animated images to their current frame and sets the
 // timer for the next one.
 func (u *UI) animate() {
@@ -771,8 +727,5 @@ func (u *UI) animate() {
 		u.animAt = time.Time{}
 		return
 	}
-	u.animAt = u.traceStart.Add(next)
-	if soon := time.Now().Add(minFrameInterval); u.animAt.Before(soon) {
-		u.animAt = soon
-	}
+	u.animAt = pace.AnimationFrame(u.traceStart.Add(next), time.Now())
 }

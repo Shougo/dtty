@@ -536,6 +536,7 @@ PS0='\e]133;C\a'
 | `internal/gui` | SDL3 window, input, input method, clipboard, OpenGL context: the platform of `ui` | ported (`internal/gui`) |
 | `internal/ui` | what keys, the mouse and output do; event loop, frame coalescing, timers (blink, password, autoscroll, toast); no SDL | split from `internal/gui` |
 | `internal/session` | the program on a pty, the reader and parser goroutines, the terminal and its lock; the terminal of `ui` in standalone use | split from `internal/gui` |
+| `internal/pace` | the timing `ui` and `daemon` share: frame coalescing, password watch, animation frames | split from `internal/ui` |
 | `internal/daemon` | session daemon: runs a `session` for clients on a Unix socket, frames of changed rows, one frame in flight per client; socket directory, lock and stale sockets | new |
 | `internal/wire` | the protocol between the daemon and its clients: framed messages, cells, frames, bitmaps | new |
 | `internal/vt` | libghostty-vt terminal; copies its state (images included) into `screen`; encodes keys, pastes, focus | new |

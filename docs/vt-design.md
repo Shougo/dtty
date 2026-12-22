@@ -286,8 +286,8 @@ thread-safe [assumed]) waits with `poll(2)` on: the libseat fd, the
 libinput fd, the DRM fd (page-flip events), an eventfd written by the
 session's `Wake`, with the timeout of the next timer. `termMu` is
 released while it waits, as `waitEvent` does now. This is the same
-shape as the SDL loop, so `ui`'s coalescing rules (`quietMs`,
-`maxDelay`, `inputEcho`) apply unchanged.
+shape as the SDL loop, so `ui`'s coalescing rules (now package
+`pace`: `Quiet`, `MaxDelay`, `InputEcho`) apply unchanged.
 
 ### 3.8 Binary and build
 
@@ -429,7 +429,8 @@ that client's last frame, and the state flags it last sent.
 
 - Output arrives -> the reader feeds the terminal as now -> the daemon
   syncs at most once per frame, with today's coalescing rules
-  (`quietMs`, `maxDelay`, `inputEcho`) moved from `ui` into it.
+  (`quietMs`, `maxDelay`, `inputEcho`; now shared in package `pace`)
+  moved from `ui` into it.
 - Each client has **one frame in flight**: the next frame goes when the
   client acknowledges the last one. A slow client (a VT behind ssh,
   a busy GPU) gets fewer frames with more rows, never a growing queue.
