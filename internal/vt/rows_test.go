@@ -2,6 +2,8 @@ package vt
 
 import (
 	"fmt"
+	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,6 +183,46 @@ func TestReadRowMatchesCells(t *testing.T) {
 	}
 	if !long {
 		t.Error("no row starts with the long cell")
+	}
+}
+
+// TestReadRowRandom compares readRow with the per-cell reader on random
+// screens made of what it treats specially: runs of equal cells, runs of
+// one style, and changes between them.
+func TestReadRowRandom(t *testing.T) {
+	pieces := []string{
+		"a", "b", " ", "aaaa", "word", "漢", "漢漢", "e\u0301", "e\u0301e\u0302", "👍🏽", "é",
+		"\x1b[0m", "\x1b[1m", "\x1b[31m", "\x1b[38;2;1;2;3m", "\x1b[7m", "\x1b[4:3;58;5;9m", "\x1b[2m",
+		"\x1b[41m", "\x1b[48;2;4;5;6m", "\x1b[49m",
+		"\x1b[K", "\x1b[1K", "\x1b[3X", "\x1b[2C", "\x1b[5D", "\r\n", "\x1b[2;3H", "\x1b[2P", "\x1b[2@",
+		"\x1b]8;;http://x/\x1b\\l", "\x1b]8;;\x1b\\",
+	}
+	rng := rand.New(rand.NewSource(1))
+	for n := range 300 {
+		vt, err := New(Options{Cols: 1 + rng.Intn(24), Rows: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := screen.New(1, 1)
+		var in string
+		// Several syncs, so that readRow also finds old cells.
+		for range 4 {
+			for range 30 {
+				p := pieces[rng.Intn(len(pieces))]
+				in += p
+				vt.Write([]byte(p))
+			}
+			if _, err := vt.Sync(got); err != nil {
+				t.Fatal(err)
+			}
+			want := syncSlow(t, vt)
+			for y := range want.Height {
+				if !slices.Equal(got.Row(y), want.Row(y)) {
+					t.Fatalf("screen %d, row %d after %q:\n got %+v\nwant %+v", n, y, in, got.Row(y), want.Row(y))
+				}
+			}
+		}
+		vt.Close()
 	}
 }
 
