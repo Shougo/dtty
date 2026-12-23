@@ -7,9 +7,11 @@ name: release build
 #
 # What goes into the binaries is fixed here, so that the commit in the
 # attestation says what was built: actions by commit, Go, Zig and SDL by
-# version, SDL's source by checksum and Ghostty's by commit, and nothing
-# comes from a cache that another workflow could have filled. The packages
-# of the Ubuntu runner are not fixed, so a rebuild can still differ.
+# version, SDL's source by checksum and Ghostty's by commit, and
+# libghostty-vt does not come from the cache, which another workflow could
+# have filled (setup-zig may still take the Zig archive from it). The
+# packages of the Ubuntu runner are not fixed, so a rebuild can still
+# differ.
 #
 # Users should not have to build libghostty-vt (it needs one exact minor
 # version of Zig), so the binaries link it statically, as go-libghostty
@@ -103,6 +105,9 @@ jobs:
       # asks for libghostty-vt with --static.)
       - name: Build dtty
         run: |
+          # Any change or stray file would mark the version "+dirty".
+          git status --porcelain
+          test -z "$(git status --porcelain)"
           printf '#!/bin/sh\nexec pkg-config --static "$@"\n' > /tmp/pkg-config-static
           chmod +x /tmp/pkg-config-static
           export PKG_CONFIG=/tmp/pkg-config-static

@@ -56,6 +56,8 @@ runs:
     # -Dcpu=baseline: Zig targets the CPU it runs on by default, and the
     # cached library may be restored on a runner with an older CPU, or end
     # up in a release binary.
+    # setup-zig puts Zig's cache in the workspace, where it would make
+    # "go build" stamp the version of dtty with "+dirty".
     - name: Build libghostty-vt ${{ inputs.ghostty-ref }}
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -63,6 +65,8 @@ runs:
         GHOSTTY_REF: ${{ inputs.ghostty-ref }}
         GHOSTTY_COMMIT: ${{ inputs.ghostty-commit }}
       run: |
+        export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-cache"
+        export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-cache"
         git clone --depth 1 --branch "$GHOSTTY_REF" \
           https://github.com/ghostty-org/ghostty "$RUNNER_TEMP/ghostty"
         cd "$RUNNER_TEMP/ghostty"
