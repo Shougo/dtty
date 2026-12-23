@@ -16,9 +16,17 @@ inputs:
   ghostty-ref:
     description: Ghostty tag that libghostty-vt is built from.
     default: vt-1.1.0
+  ghostty-commit:
+    description: Commit that ghostty-ref must be, since a tag can be moved.
+    default: 58deb5fb92503433c9da25047f9e7932b0ef1a2c
   zig-version:
     description: Zig version. libghostty-vt fails with other minor versions.
     default: 0.17.1
+  use-cache:
+    description: >
+      Whether to restore and save the library. The release build does not,
+      so that a release contains only what its own run built.
+    default: "true"
 
 runs:
   using: composite
@@ -29,17 +37,18 @@ runs:
     # it again.
     - name: Restore libghostty-vt
       id: cache
-      uses: actions/cache/restore@v5
+      if: inputs.use-cache == 'true'
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ~/.local/libghostty-vt
         key: libghostty-vt-${{ inputs.ghostty-ref }}-zig${{ inputs.zig-version }}-${{ inputs.system }}-${{ runner.arch }}
 
-    # Zig is only needed when the cache misses, which is once per
-    # ghostty-ref, Zig version and system. The action downloads Zig from
-    # community mirrors, as the Zig project asks CI to do.
+    # Zig is only needed without the cache or when it misses, which is
+    # once per ghostty-ref, Zig version and system. The action downloads
+    # Zig from community mirrors, as the Zig project asks CI to do.
     - name: Install Zig ${{ inputs.zig-version }}
       if: steps.cache.outputs.cache-hit != 'true'
-      uses: mlugg/setup-zig@v2
+      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
       with:
         version: ${{ inputs.zig-version }}
         use-cache: false
@@ -52,16 +61,21 @@ runs:
       shell: bash
       env:
         GHOSTTY_REF: ${{ inputs.ghostty-ref }}
+        GHOSTTY_COMMIT: ${{ inputs.ghostty-commit }}
       run: |
         git clone --depth 1 --branch "$GHOSTTY_REF" \
           https://github.com/ghostty-org/ghostty "$RUNNER_TEMP/ghostty"
         cd "$RUNNER_TEMP/ghostty"
+        if [ "$(git rev-parse HEAD)" != "$GHOSTTY_COMMIT" ]; then
+          echo "$GHOSTTY_REF is $(git rev-parse HEAD), not $GHOSTTY_COMMIT" >&2
+          exit 1
+        fi
         zig build -Demit-lib-vt -Doptimize=ReleaseFast -Dcpu=baseline \
           --prefix "$HOME/.local/libghostty-vt"
 
     - name: Save libghostty-vt
-      if: steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      if: inputs.use-cache == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ~/.local/libghostty-vt
         key: ${{ steps.cache.outputs.cache-primary-key }}
