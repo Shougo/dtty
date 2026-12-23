@@ -34,7 +34,16 @@ The archive also holds `dtty-kms`, which needs no SDL or OpenGL but
 libinput, libseat and xkbcommon (installed with most Wayland desktops).
 
 The archives are built by `.github/workflows/release.yml` when a tag
-`v*` is pushed.
+`v*` is pushed. `SHA256SUMS` lists their checksums.
+
+Releases after v0.8.2 are immutable and attested. With the
+[GitHub CLI](https://cli.github.com/), check that an archive is the one
+that was published, and that this repository's workflow built it:
+
+```sh
+gh release verify-asset <tag> dtty-<tag>-linux-amd64.tar.gz --repo Shougo/dtty
+gh attestation verify dtty-<tag>-linux-amd64.tar.gz --repo Shougo/dtty
+```
 
 ## Requirements
 

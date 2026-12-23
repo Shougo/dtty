@@ -1,8 +1,14 @@
 name: release
 
-# Pushing a tag v* builds Linux binaries and attaches them to the GitHub
-# release of that tag (created if it does not exist yet). Run the workflow
-# by hand to build and check the archives without releasing anything.
+# Pushing a tag v* builds Linux binaries, attests how they were built, and
+# publishes them as the GitHub release of that tag. Run the workflow by
+# hand to build and check the archives without releasing anything.
+#
+# Releases are immutable (a setting of the repository): once published,
+# neither the files nor the tag can change. So do not publish the release
+# of a tag by hand, which would leave it without binaries for good, and fix
+# a bad release with a new version. The title and the notes can still be
+# edited.
 #
 # Users should not have to build libghostty-vt (it needs one exact minor
 # version of Zig), so the binaries link it statically, as go-libghostty
@@ -21,7 +27,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   SDL_VERSION: "3.4.18"
@@ -172,6 +178,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, verify]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -179,13 +190,14 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - uses: actions/attest@v4
+        with:
+          subject-path: dist/*.tar.gz
+      # gh uploads the files to a draft and publishes it last, as an
+      # immutable release needs. It fails if the tag has a release already.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" dist/* --generate-notes --verify-tag --repo "$GITHUB_REPOSITORY"
-          fi
+          gh release create "$TAG" dist/* --generate-notes --verify-tag --repo "$GITHUB_REPOSITORY"
