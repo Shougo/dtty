@@ -271,6 +271,12 @@ scheme (`https:`, `file:`...) are opened.
 On the alternate screen of a program that did not ask for them (less,
 man), the wheel sends up and down arrow keys, three a notch.
 
+Ctrl+S stops the output and Ctrl+Q lets it go on, but not because of
+dtty, which sends both to the program as any key: it is the pty, in the
+kernel, that stops. `stty -ixon` (in `~/.bashrc`, say) turns this off.
+Full-screen programs such as Vim turn it off while they run and get
+Ctrl+S themselves.
+
 ## On the Linux VT (dtty-kms)
 
 `dtty-kms` is dtty on the text console, for machines without a desktop
