@@ -57,6 +57,8 @@ type Session struct {
 	cmd    *exec.Cmd
 	master *os.File
 	exited chan struct{}
+	// in is what waits to be written to the pty.
+	in *input
 
 	// mu guards term (and what Written records). The pty reader (or its
 	// parser goroutine, see readOutput) takes it to feed output to the
@@ -81,7 +83,7 @@ func Start(opt Options) (*Session, error) {
 	if len(opt.Command) == 0 {
 		return nil, errors.New("no command to run")
 	}
-	s := &Session{opt: opt, exited: make(chan struct{})}
+	s := &Session{opt: opt, exited: make(chan struct{}), in: newInput()}
 	s.mu.Lock()
 	if err := s.startProgram(); err != nil {
 		s.mu.Unlock()
@@ -89,7 +91,7 @@ func Start(opt Options) (*Session, error) {
 	}
 	to := opt.Terminal
 	to.Cols, to.Rows = opt.Cols, opt.Rows
-	to.Out = ptyWriter{s.master}
+	to.Out = s.in
 	var err error
 	if s.term, err = vt.New(to); err != nil {
 		s.closed = true
@@ -119,13 +121,9 @@ func (s *Session) Unlock() { s.mu.Unlock() }
 // Term is the terminal. It may be used only with the lock held.
 func (s *Session) Term() *vt.Terminal { return s.term }
 
-// Send writes input for the program to the pty, ignoring errors: the
-// program may have exited, which the reader notices.
-func (s *Session) Send(b []byte) {
-	if len(b) > 0 {
-		s.master.Write(b)
-	}
-}
+// Send sends input to the program. It does not wait for the program to
+// read it (see input).
+func (s *Session) Send(b []byte) { s.in.send(b) }
 
 // TakeOutput reports whether the reader fed output since the last call,
 // and, when it did not, whether the program has exited. It does not
@@ -165,15 +163,6 @@ func (s *Session) mark(what string) {
 	}
 }
 
-// ptyWriter writes to the pty, ignoring errors: the program may have
-// exited, which the reader notices.
-type ptyWriter struct{ f *os.File }
-
-func (w ptyWriter) Write(p []byte) (int, error) {
-	w.f.Write(p)
-	return len(p), nil
-}
-
 // startProgram starts the command on a new pty and the goroutines that
 // read its output and wait for it.
 func (s *Session) startProgram() error {
@@ -189,11 +178,13 @@ func (s *Session) startProgram() error {
 	// The descriptor is read here: Fd in the reader raced with Close
 	// when the front end closed at once.
 	go s.readOutput(master.Fd())
+	go s.in.run(master)
 	return nil
 }
 
 // stopProgram ends the program if it is still running and reaps it.
 func (s *Session) stopProgram() {
+	s.in.close()
 	if s.cmd == nil || s.cmd.Process == nil {
 		return
 	}
