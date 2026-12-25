@@ -54,8 +54,11 @@ func (c *client) markAll() {
 	}
 }
 
-// checkPeer refuses connections from other users. The socket's
-// directory is 0700 already (4.11); this is the second lock.
+// checkPeer refuses connections from and to other users. The socket's
+// directory is 0700 already (4.11); this is the second lock. For a
+// client it is the first: without $XDG_RUNTIME_DIR the directory is in
+// /tmp, where another user may have made it, with a socket that would
+// get what is typed.
 func checkPeer(conn net.Conn) error {
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {

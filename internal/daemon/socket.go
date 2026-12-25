@@ -44,12 +44,12 @@ func mkdir() (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	st, err := os.Stat(dir)
+	st, err := os.Lstat(dir) // not where a link of another user leads
 	if err != nil {
 		return "", err
 	}
 	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || int(sys.Uid) != os.Getuid() || st.Mode().Perm()&0o077 != 0 {
+	if !ok || !st.IsDir() || int(sys.Uid) != os.Getuid() || st.Mode().Perm()&0o077 != 0 {
 		return "", fmt.Errorf("%s is not private to this user", dir)
 	}
 	return dir, nil
@@ -120,7 +120,20 @@ func Dial(name string) (net.Conn, error) {
 	if err := CheckName(name); err != nil {
 		return nil, err
 	}
-	return net.DialTimeout("unix", SocketPath(name), time.Second)
+	return dialPath(SocketPath(name))
+}
+
+// dialPath connects to the socket of a daemon of this user.
+func dialPath(path string) (net.Conn, error) {
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPeer(conn); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("%s belongs to another user: %w", path, err)
+	}
+	return conn, nil
 }
 
 // Connect connects to a session, starting its daemon with start if it
@@ -160,7 +173,7 @@ func List() ([]string, error) {
 	}
 	var names []string
 	for _, p := range paths {
-		conn, err := net.DialTimeout("unix", p, time.Second)
+		conn, err := dialPath(p)
 		if err != nil {
 			continue
 		}
