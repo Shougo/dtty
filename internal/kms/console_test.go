@@ -461,6 +461,36 @@ func TestReconcileOne(t *testing.T) {
 	}
 }
 
+// The only display unplugged and plugged back is a new one to the
+// kernel, which may need a mode set to show anything: also when it is
+// on the same connector with the same mode.
+func TestReconcileOnlyDisplayBack(t *testing.T) {
+	c, _ := testConsole(t, "one")
+	res := hotplugRes()
+	res.Connectors = res.Connectors[1:] // eDP-1
+	ts, err := c.targets(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.startHeads(ts)
+	h := c.heads[0]
+	events(h)
+	res.Connectors[0].Connected = false
+	c.reconcile(res)
+	if got := events(h); len(got) != 0 {
+		t.Fatalf("with no display: %v", got)
+	}
+	res.Connectors[0].Connected = true
+	c.reconcile(res)
+	if got := events(h); !slices.Equal(got, []hevType{hMove}) {
+		t.Fatalf("display back: %v", got)
+	}
+	c.reconcile(res)
+	if got := events(h); len(got) != 0 {
+		t.Fatalf("nothing changed: %v", got)
+	}
+}
+
 // TestHeadEnds runs heads whose programs exit: each gives its display
 // back, and the focus moves to the display left.
 func TestHeadEnds(t *testing.T) {

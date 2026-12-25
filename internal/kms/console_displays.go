@@ -102,12 +102,15 @@ func (c *Console) reconcile(res *Resources) {
 		h := c.heads[0]
 		t, moved, err := Rechoose(res, h.ct, c.opt.Output)
 		if err != nil {
-			// Nothing connected: keep everything for when one comes.
+			// Nothing connected: keep everything for when one comes. It
+			// needs a mode set, also when it is the same one.
+			c.lost = true
 			c.mark("displays changed: " + err.Error())
 			return
 		}
 		h.ct = t
-		if moved {
+		if moved || c.lost {
+			c.lost = false
 			h.name = t.Connector.Name
 			c.send(h, hevent{typ: hMove, target: t})
 		}

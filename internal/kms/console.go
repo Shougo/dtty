@@ -77,6 +77,8 @@ type Console struct {
 	// recheck is set when displays changed while another VT was in
 	// front: they are looked at when the VT comes back.
 	recheck bool
+	// lost is set while no display is connected (with Displays "one").
+	lost bool
 
 	heads  []*head // running, in the order they started
 	focus  *head   // nil when no head has a display

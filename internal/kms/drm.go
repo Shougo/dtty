@@ -231,6 +231,9 @@ func (d *Device) Resources() (*Resources, error) {
 	res := &Resources{CRTCs: crtcs}
 	for _, id := range conns {
 		c, err := d.connector(id)
+		if errors.Is(err, syscall.ENOENT) {
+			continue // gone since: a display behind a dock was unplugged
+		}
 		if err != nil {
 			return nil, err
 		}
