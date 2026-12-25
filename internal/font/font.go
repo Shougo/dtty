@@ -796,8 +796,10 @@ func (s *Set) render(text string, style Style, cells int, spill bool) *Glyph {
 	if cells == 1 && isBraille(text) {
 		return s.braille(base)
 	}
-	if g := s.box(base, cells*s.CellW); g != nil {
-		return g
+	if utf8.RuneLen(base) == len(text) { // not with a combining character
+		if g := s.box(base, cells*s.CellW); g != nil {
+			return g
+		}
 	}
 	f, primary := s.faceFor(base, style, cells, isEmoji(text))
 	if f == nil {

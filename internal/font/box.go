@@ -7,7 +7,7 @@ import "math"
 // neighbours at the edges of the cell, and a font draws them for its own
 // line height. Its lines then leave gaps between rows, or end at another
 // height than the corners once a glyph is fitted into the cell. Drawn for
-// the cell, they join in any font and with any 'linespace'.
+// the cell, they join in any font and with any font.linespace.
 
 // The strokes of an arm of a box drawing character.
 const (

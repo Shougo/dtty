@@ -151,3 +151,20 @@ func TestBoxNoFont(t *testing.T) {
 		}
 	}
 }
+
+// TestBoxCombining checks that a combining character on a box drawing
+// character is drawn, which takes a font.
+func TestBoxCombining(t *testing.T) {
+	s, err := NewSet("DejaVu Sans Mono:h11", "", 96, 0)
+	if err != nil {
+		t.Skipf("no usable font: %v", err)
+	}
+	t.Cleanup(s.Close)
+	const text = "─\u0301"
+	if f, _ := s.faceFor('─', 0, 1, false); f == nil || !s.drawable(f, '\u0301') {
+		t.Skip("no font with both characters")
+	}
+	if string(s.Glyph(text, 0, 1).Pix) == string(s.Glyph("─", 0, 1).Pix) {
+		t.Error("the combining character is not drawn")
+	}
+}
