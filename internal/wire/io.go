@@ -7,8 +7,8 @@ import (
 )
 
 // MaxMessage bounds a message's length. The largest message is a
-// Bitmap: 4096x4096 RGBA is 64 MiB.
-const MaxMessage = 128 << 20
+// Bitmap, in RGBA: libghostty takes images of up to 10000x10000 pixels.
+const MaxMessage = 10000*10000*4 + 1024
 
 // Append appends m, framed, to b.
 func Append(b []byte, m Msg) []byte {

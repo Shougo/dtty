@@ -347,3 +347,12 @@ func BenchmarkFrame(b *testing.B) {
 		})
 	}
 }
+
+// The largest image libghostty takes, 10000x10000 pixels, fits in a
+// message.
+func TestLargestBitmap(t *testing.T) {
+	rest := len(Append(nil, &Bitmap{ID: 1 << 63, W: 10000, H: 10000}))
+	if n := rest + 10000*10000*4; n > MaxMessage {
+		t.Errorf("%d bytes, more than %d", n, MaxMessage)
+	}
+}
