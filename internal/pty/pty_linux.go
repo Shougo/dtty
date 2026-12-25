@@ -18,8 +18,21 @@ type Size struct {
 	Width, Height int
 }
 
-func ioctl(fd, req uintptr, arg unsafe.Pointer) error {
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
+// ioctl does not use f.Fd, which would put f in blocking mode: a Read
+// could not be given a deadline then, and Close would leave the pty open
+// until the Read returned.
+func ioctl(f *os.File, req uintptr, arg unsafe.Pointer) error {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var e syscall.Errno
+	if err := raw.Control(func(fd uintptr) {
+		_, _, e = syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg))
+	}); err != nil {
+		return err
+	}
+	if e != 0 {
 		return e
 	}
 	return nil
@@ -32,12 +45,12 @@ func open() (*os.File, string, error) {
 		return nil, "", err
 	}
 	var unlock int32
-	if err := ioctl(master.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+	if err := ioctl(master, syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
 		master.Close()
 		return nil, "", fmt.Errorf("unlockpt: %w", err)
 	}
 	var n uint32
-	if err := ioctl(master.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+	if err := ioctl(master, syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
 		master.Close()
 		return nil, "", fmt.Errorf("ptsname: %w", err)
 	}
@@ -49,7 +62,7 @@ func SetSize(master *os.File, s Size) error {
 	ws := struct{ row, col, xpixel, ypixel uint16 }{
 		uint16(s.Rows), uint16(s.Cols), uint16(s.Width), uint16(s.Height),
 	}
-	return ioctl(master.Fd(), syscall.TIOCSWINSZ, unsafe.Pointer(&ws))
+	return ioctl(master, syscall.TIOCSWINSZ, unsafe.Pointer(&ws))
 }
 
 // Start runs cmd with a new pty as its controlling terminal and its
@@ -86,6 +99,16 @@ func Start(cmd *exec.Cmd, size Size) (*os.File, error) {
 	return master, nil
 }
 
+// Available returns how many bytes can be read from the master without
+// waiting (FIONREAD), or 0 when it cannot tell.
+func Available(master *os.File) int {
+	var n int32
+	if ioctl(master, syscall.TIOCINQ, unsafe.Pointer(&n)) != nil {
+		return 0
+	}
+	return int(n)
+}
+
 // PasswordInput reports whether the program on the pty is probably
 // reading a password: the line discipline is in canonical (line) mode
 // with echo off, as getpass, sudo, ssh and "read -s" set it. Shells and
@@ -97,7 +120,7 @@ func Start(cmd *exec.Cmd, size Size) (*os.File, error) {
 // tmux.
 func PasswordInput(master *os.File) bool {
 	var t syscall.Termios
-	if ioctl(master.Fd(), syscall.TCGETS, unsafe.Pointer(&t)) != nil {
+	if ioctl(master, syscall.TCGETS, unsafe.Pointer(&t)) != nil {
 		return false
 	}
 	return t.Lflag&syscall.ICANON != 0 && t.Lflag&syscall.ECHO == 0

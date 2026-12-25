@@ -10,13 +10,13 @@ package session
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/Shougo/dtty/internal/feed"
 	"github.com/Shougo/dtty/internal/pty"
@@ -57,6 +57,8 @@ type Session struct {
 	cmd    *exec.Cmd
 	master *os.File
 	exited chan struct{}
+	// dead is closed once the program itself has ended and is reaped.
+	dead chan struct{}
 	// in is what waits to be written to the pty.
 	in *input
 
@@ -83,7 +85,7 @@ func Start(opt Options) (*Session, error) {
 	if len(opt.Command) == 0 {
 		return nil, errors.New("no command to run")
 	}
-	s := &Session{opt: opt, exited: make(chan struct{}), in: newInput()}
+	s := &Session{opt: opt, exited: make(chan struct{}), dead: make(chan struct{}), in: newInput()}
 	s.mu.Lock()
 	if err := s.startProgram(); err != nil {
 		s.mu.Unlock()
@@ -103,7 +105,8 @@ func Start(opt Options) (*Session, error) {
 }
 
 // Close closes the terminal and ends the program if it is still running
-// (the front end is closing), then reaps it. The lock must be held; it
+// (the front end is closing). It does not wait long for a program that
+// does not end (see stopProgram). The lock must be held; it
 // is left held, and the reader stops at its next write.
 func (s *Session) Close() {
 	s.term.Close()
@@ -175,42 +178,57 @@ func (s *Session) startProgram() error {
 	}
 	s.cmd, s.master = cmd, master
 	s.mark("program started")
-	// The descriptor is read here: Fd in the reader raced with Close
-	// when the front end closed at once.
-	go s.readOutput(master.Fd())
+	go s.readOutput()
 	go s.in.run(master)
+	go s.reap()
 	return nil
 }
 
-// stopProgram ends the program if it is still running and reaps it.
+// After the program has ended, the reader takes what it wrote last: it
+// stops when nothing came for exitIdle, or after exitMax bytes, more
+// than a pty holds, which only something else can have written.
+const (
+	exitIdle = 50 * time.Millisecond
+	exitMax  = 256 * 1024
+)
+
+// reap waits for the program. The session ends with it, not with the
+// last of what it started: a shell may leave programs running in the
+// background, and they keep the pty open.
+func (s *Session) reap() {
+	s.cmd.Wait()
+	close(s.dead)
+	// Wakes the reader if it waits for output, see readOutput.
+	s.master.SetReadDeadline(time.Now().Add(exitIdle))
+}
+
+// stopWait is how long stopProgram waits for the program to end.
+const stopWait = 500 * time.Millisecond
+
+// stopProgram hangs up the program if it is still running. A program
+// may ignore that, or take its time; the front end, which closes, does
+// not wait for it then. reap still collects it if dtty runs on (another
+// head of the console), and init does if not.
 func (s *Session) stopProgram() {
 	s.in.close()
 	if s.cmd == nil || s.cmd.Process == nil {
 		return
 	}
 	select {
-	case <-s.exited:
+	case <-s.dead:
 	default:
 		// As other terminals do: hang up the program's session.
 		syscall.Kill(-s.cmd.Process.Pid, syscall.SIGHUP)
 	}
 	s.master.Close()
-	s.cmd.Wait()
+	select {
+	case <-s.dead:
+	case <-time.After(stopWait):
+	}
 }
 
 // ptyChunk is about the most a pty returns per read.
 const ptyChunk = 4096
-
-// ptyAvailable returns how many bytes can be read from fd without
-// waiting (FIONREAD), or 0 when it cannot tell.
-func ptyAvailable(fd uintptr) int {
-	var n int32
-	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCINQ, uintptr(unsafe.Pointer(&n)))
-	if e != 0 {
-		return 0
-	}
-	return int(n)
-}
 
 // readOutput feeds the program's output to the terminal as it comes,
 // and wakes the front end to show it. Reading and parsing run on two
@@ -219,16 +237,30 @@ func ptyAvailable(fd uintptr) int {
 // (handling events, painting). When the parser falls behind, the reader
 // waits, and so does the program once the pty is full, instead of
 // filling memory.
-func (s *Session) readOutput(fd uintptr) {
+func (s *Session) readOutput() {
+	after := 0 // bytes read since the program ended
 	read := func(buf []byte) (int, bool, error) {
+		dead := false
+		select {
+		case <-s.dead:
+			dead = true
+			if after >= exitMax {
+				return 0, true, io.EOF
+			}
+			s.master.SetReadDeadline(time.Now().Add(exitIdle))
+		default:
+		}
 		n, err := s.master.Read(buf)
 		// Take what else is already waiting in the pty: one lock and one
 		// wake for many small reads. The bench read 1.1 KB at a time on
 		// average, 740000 times.
-		for err == nil && n < len(buf)-ptyChunk && ptyAvailable(fd) > 0 {
+		for err == nil && n < len(buf)-ptyChunk && pty.Available(s.master) > 0 {
 			var m int
 			m, err = s.master.Read(buf[n:])
 			n += m
+		}
+		if dead {
+			after += n
 		}
 		// The loop stops on a full buffer or on an empty pty.
 		return n, n < len(buf)-ptyChunk, err
@@ -254,7 +286,7 @@ func (s *Session) readOutput(fd uintptr) {
 	}
 	if err := feed.Run(read, write, s.opt.Counts); err != nil {
 		// EIO once the program and everything it started have closed
-		// the pty.
+		// the pty, or the end of what the program wrote (see reap).
 		close(s.exited)
 		s.opt.Wake()
 	}
