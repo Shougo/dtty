@@ -16,6 +16,8 @@ type client struct {
 
 	size    wire.Size
 	hasSize bool
+	// focused is set while the client's window has the keyboard focus.
+	focused bool
 
 	// attached is set once the client was sent its snapshot.
 	attached bool

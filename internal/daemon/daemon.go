@@ -51,6 +51,9 @@ type Daemon struct {
 	// cols, rows, cellW and cellH are the terminal's size, which the
 	// active client sets (4.10).
 	cols, rows, cellW, cellH int
+	// focused is what the program was last told: whether a client has
+	// the keyboard focus.
+	focused bool
 
 	wake   chan struct{}
 	events chan event
@@ -384,6 +387,21 @@ func (d *Daemon) activate(c *client) {
 	}
 }
 
+// focus tells the program when the first client gets the keyboard focus
+// and when the last one loses it, or goes with it. Clients report on
+// their own: the one that lost the focus may do so after the one that
+// got it.
+func (d *Daemon) focus() {
+	focused := false
+	for c := range d.clients {
+		focused = focused || c.focused
+	}
+	if focused != d.focused {
+		d.focused = focused
+		d.sess.Focus(focused)
+	}
+}
+
 // handle handles an event of a client and reports whether it may have
 // changed the terminal (input), so that a frame follows at once.
 func (d *Daemon) handle(ev event, now time.Time) bool {
@@ -401,6 +419,7 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 		if d.active == c {
 			d.active = nil
 		}
+		d.focus()
 		return false
 	case !d.clients[c]:
 		return false
@@ -432,7 +451,8 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 	case *wire.Arrows:
 		sent = d.sess.Arrows(m.N)
 	case *wire.Focus:
-		d.sess.Focus(m.Focused)
+		c.focused = m.Focused
+		d.focus()
 	case *wire.Mouse:
 		e := vt.MouseEvent{Action: vt.MouseAction(m.Action), Button: vt.MouseButton(m.Button),
 			Mods: vt.Mods(m.Mods), AnyPressed: m.AnyPressed}

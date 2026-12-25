@@ -444,3 +444,27 @@ func TestOSC52(t *testing.T) {
 		c.until("clipboard", func() bool { return c.clip == "sel" && c.clipPrimary })
 	}
 }
+
+// The program has the focus while a client has it, in whatever order
+// the clients report, and also loses it when that client goes.
+func TestFocus(t *testing.T) {
+	path, _ := start(t, "sh", "-c", `stty raw -echo; printf '\033[?1004hready '; exec cat -v`)
+	size := wire.Size{Cols: 40, Rows: 4, CellW: 8, CellH: 16}
+	a := dial(t, path, version, size)
+	a.until("ready", a.shows("ready"))
+	b := dial(t, path, version, size)
+	b.until("ready", b.shows("ready"))
+	a.send(&wire.Focus{Focused: true})
+	a.until("focus", a.shows("^[[I"))
+	b.send(&wire.Focus{Focused: true})
+	b.send(&wire.Text{Text: "1"})
+	a.until("1", a.shows("1"))
+	a.send(&wire.Focus{Focused: false})
+	a.send(&wire.Text{Text: "2"})
+	a.until("2", a.shows("2"))
+	b.conn.Close()
+	a.until("focus lost", a.shows("^[[O"))
+	if got := strings.TrimSpace(a.scr.Text(0)); got != "ready ^[[I12^[[O" {
+		t.Errorf("the program got %q", got)
+	}
+}
