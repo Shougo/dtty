@@ -137,6 +137,9 @@ func (u *UI) KeyDown(k KeyPress) bool {
 // KeyUp sends a key release, which only the Kitty keyboard protocol with
 // release events reports.
 func (u *UI) KeyUp(ev vt.KeyEvent) {
+	// The text of a chord comes before its release: what comes after is
+	// the input method's.
+	u.suppressText = false
 	ev.Release = true
 	if u.t.Key(ev) {
 		u.inputAt = time.Now()

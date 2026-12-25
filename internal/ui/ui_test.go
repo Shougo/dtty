@@ -312,3 +312,46 @@ func TestPromptKeys(t *testing.T) {
 		t.Errorf("top rows %s, want %s", got, want)
 	}
 }
+
+// A touchpad scrolls a fraction of a notch at a time, sideways too: the
+// program gets one report for a whole notch.
+func TestWheelSideways(t *testing.T) {
+	u, f := start(t, Options{}, "sh", "-c", `stty raw -echo; printf '\033[?1000h\033[?1006h'; `+
+		`n=$(timeout --foreground 1 cat | tr M '\n' | grep -c '<67;'); printf 'got:%s.' "$n"; sleep 0.3`)
+	go func() {
+		time.Sleep(300 * time.Millisecond) // the modes are set
+		for range 20 {
+			f.events <- func(u *UI) bool { return u.MouseWheel(Wheel{DX: 0.125}) }
+		}
+	}()
+	run(t, u)
+	text := screenText(u)
+	u.Close()
+	if !strings.Contains(text, "got:2.") {
+		t.Errorf("2.5 notches to the right; screen:\n%s", text)
+	}
+}
+
+// Text the input method commits without a key press (fullwidth space,
+// digits) is not taken for that of a chord pressed and released before.
+func TestCommitAfterChord(t *testing.T) {
+	u, f := start(t, Options{}, "sh", "-c", `stty -echo; trap '' INT; read line; printf 'got:%s' "$line"; sleep 0.3`)
+	time.Sleep(200 * time.Millisecond)
+	chord := vt.KeyEvent{Key: ghostty.KeyC, Mods: vt.ModCtrl, Unshifted: 'c'}
+	f.events <- func(u *UI) bool {
+		return u.KeyDown(KeyPress{Event: chord, Known: true, Mods: vt.ModCtrl, Unshifted: 'c', TextFollows: true})
+	}
+	f.events <- func(u *UI) bool { return u.Commit("c") } // the chord's own text
+	f.events <- func(u *UI) bool {
+		return u.KeyDown(KeyPress{Event: chord, Known: true, Mods: vt.ModCtrl, Unshifted: 'c', TextFollows: true})
+	}
+	f.events <- func(u *UI) bool { u.KeyUp(chord); return false }
+	f.events <- func(u *UI) bool { return u.Commit("12") }
+	f.events <- func(u *UI) bool { return u.Commit("3\n") }
+	run(t, u)
+	text := screenText(u)
+	u.Close()
+	if !strings.Contains(text, "got:123") {
+		t.Errorf("screen:\n%s", text)
+	}
+}

@@ -77,8 +77,8 @@ type mouseState struct {
 	// reported holds the buttons whose press went to the program, so
 	// that their release goes there too.
 	reported map[vt.MouseButton]bool
-	// wheel accumulates fractional wheel amounts (touchpads).
-	wheel float64
+	// wheel and wheelX accumulate fractional wheel amounts (touchpads).
+	wheel, wheelX float64
 	// autoscrollAt is when to scroll the selection next; zero when not
 	// autoscrolling.
 	autoscrollAt time.Time
@@ -388,11 +388,15 @@ func (u *UI) MouseWheel(e Wheel) bool {
 		for range notches {
 			u.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: btn, Mods: m, X: x, Y: y})
 		}
-		switch {
-		case e.DX > 0:
-			u.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: vt.WheelRight, Mods: m, X: x, Y: y})
-		case e.DX < 0:
-			u.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: vt.WheelLeft, Mods: m, X: x, Y: y})
+		u.mouse.wheelX += e.DX
+		notches = int(u.mouse.wheelX)
+		u.mouse.wheelX -= float64(notches)
+		btn = vt.WheelRight
+		if notches < 0 {
+			btn, notches = vt.WheelLeft, -notches
+		}
+		for range notches {
+			u.sendMouse(vt.MouseEvent{Action: vt.MousePress, Button: btn, Mods: m, X: x, Y: y})
 		}
 		return false
 	}
