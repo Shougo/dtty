@@ -505,7 +505,7 @@ func (d *Daemon) handle(ev event, now time.Time) bool {
 		b := wire.Append(nil, m)
 		for o := range d.clients {
 			if o != c {
-				o.q.push(b)
+				o.q.pushClipboard(m, b)
 			}
 		}
 		return false
@@ -554,7 +554,7 @@ func (d *Daemon) sync(now time.Time) {
 	if n, ok := d.sess.TakeNotification(); ok {
 		b := wire.Append(nil, &wire.Notification{Title: n.Title, Body: n.Body})
 		for c := range d.clients {
-			c.q.push(b)
+			c.q.pushLatest(notificationMsg, b)
 		}
 	}
 	// What the program copied (OSC 52) goes to every client.
@@ -562,7 +562,7 @@ func (d *Daemon) sync(now time.Time) {
 		d.clipboard = &wire.Clipboard{Text: text, Primary: primary}
 		b := wire.Append(nil, d.clipboard)
 		for c := range d.clients {
-			c.q.push(b)
+			c.q.pushClipboard(d.clipboard, b)
 		}
 	}
 	d.scr.PasswordInput = d.sess.PasswordInput()

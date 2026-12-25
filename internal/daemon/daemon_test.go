@@ -468,3 +468,40 @@ func TestFocus(t *testing.T) {
 		t.Errorf("the program got %q", got)
 	}
 }
+
+// A client that stopped reading does not make the daemon keep all that
+// the program copies meanwhile.
+func TestClipboardNotRead(t *testing.T) {
+	path, _ := start(t, "sh", "-c", `read x; text=$(head -c 300000 /dev/zero | base64 -w0)
+for i in $(seq 50); do printf '\033]52;c;%s\007\033]2;%d\007' "$text" $i; read x; done`)
+	size := wire.Size{Cols: 40, Rows: 4, CellW: 8, CellH: 16}
+	stuck, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stuck.Close()
+	wire.Write(stuck, &wire.Hello{Protocol: wire.Protocol, Version: version})
+	wire.Write(stuck, &size)
+	c := dial(t, path, version, size)
+	c.send(&wire.Text{Text: "\r"})
+	for i := range 50 {
+		c.until("copy", func() bool { return c.title == fmt.Sprint(i+1) })
+		c.send(&wire.Text{Text: "\r"})
+	}
+	c.until("exit", func() bool { return c.exited })
+	// What waits is sent once the client reads again.
+	stuck.SetReadDeadline(time.Now().Add(5 * time.Second))
+	r, clips := wire.NewReader(bufio.NewReader(stuck)), 0
+	for {
+		m, err := r.Read()
+		if err != nil {
+			break
+		}
+		if _, ok := m.(*wire.Clipboard); ok {
+			clips++
+		}
+	}
+	if clips == 0 || clips > 5 {
+		t.Errorf("%d of 50 copies waited", clips)
+	}
+}
