@@ -320,3 +320,16 @@ func TestSessionPromptKeysOnAltScreen(t *testing.T) {
 	a.f.events <- func(u *UI) bool { return u.KeyDown(promptUp) }
 	a.until("the key in the program", shows("^[[1;6A"))
 }
+
+// The text of Alt+Shift+O reaches the program through the daemon too.
+func TestSessionAltShiftKey(t *testing.T) {
+	path, _ := startDaemon(t, "sh", "-c", `stty -echo; printf 'ready\r\n'; read -r line; printf 'got:%s.' "$line" | cat -v; sleep 5`)
+	c := attach(t, path, 40, 10)
+	c.until("ready", shows("ready"))
+	c.do(func(u *UI) {
+		u.KeyDown(altShiftO)
+		u.Commit("O") // dropped
+		u.Commit("\n")
+	})
+	c.until("ESC O", shows("got:^[O."))
+}

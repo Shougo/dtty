@@ -201,3 +201,61 @@ func TestEncodePasteAndFocus(t *testing.T) {
 		t.Errorf("focus = %q", got)
 	}
 }
+
+// Shift is not lost with Alt: the key's text goes with it.
+func TestEncodeAltShift(t *testing.T) {
+	o := KeyEvent{Key: ghostty.KeyO, Mods: ModAlt | ModShift, Text: "O", Unshifted: 'o'}
+	one := KeyEvent{Key: ghostty.KeyDigit1, Mods: ModAlt | ModShift, Text: "!", Unshifted: '1'}
+	comma := KeyEvent{Key: ghostty.KeyComma, Mods: ModAlt | ModShift, Text: "<", Unshifted: ','}
+	x := KeyEvent{Key: ghostty.KeyX, Mods: ModAlt, Unshifted: 'x'}
+	const (
+		mok2   = "\x1b[>4;2m"
+		kitty1 = "\x1b[>1u" // disambiguate
+		kitty5 = "\x1b[>5u" // and report alternate keys
+	)
+	tests := []struct {
+		name  string
+		setup string
+		ev    KeyEvent
+		want  string
+	}{
+		{"alt+shift+o", "", o, "\x1bO"},
+		{"alt+shift+1", "", one, "\x1b!"},
+		{"alt+shift+comma", "", comma, "\x1b<"},
+		{"alt+x", "", x, "\x1bx"},
+		{"alt+shift+o mok2", mok2, o, "\x1b[27;4;79~"},
+		{"alt+shift+1 mok2", mok2, one, "\x1b[27;4;33~"},
+		{"alt+shift+o kitty 1", kitty1, o, "\x1b[111;4u"},
+		{"alt+shift+1 kitty 1", kitty1, one, "\x1b[49;4u"},
+		{"alt+shift+o kitty 5", kitty5, o, "\x1b[111:79;4u"},
+		{"alt+shift+1 kitty 5", kitty5, one, "\x1b[49:33;4u"},
+	}
+	for _, tt := range tests {
+		vt := newTerm(t, nil)
+		vt.Write([]byte(tt.setup))
+		got, err := vt.EncodeKey(tt.ev)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if string(got) != tt.want {
+			t.Errorf("%s = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestTextWithAlt(t *testing.T) {
+	for m, want := range map[Mods]bool{
+		ModAlt | ModShift:                       true,
+		ModAlt | ModShift | ghostty.ModCapsLock: true,
+		0:                                       false,
+		ModShift:                                false,
+		ModAlt:                                  false,
+		ModSuper | ModShift:                     false,
+		ModAlt | ModShift | ModCtrl:             false,
+		ModAlt | ModShift | ModSuper:            false,
+	} {
+		if got := TextWithAlt(m); got != want {
+			t.Errorf("TextWithAlt(%v) = %v", m, got)
+		}
+	}
+}

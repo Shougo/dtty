@@ -25,7 +25,8 @@ const (
 // KeyPress is a key pressed or repeated.
 type KeyPress struct {
 	// Event is the key for the terminal, if Known. Its Text is empty
-	// when the text follows (TextFollows).
+	// when the text follows (TextFollows), and in most chords (see
+	// vt.KeyEvent).
 	Event vt.KeyEvent
 	Known bool
 	// Mods are the modifiers held.

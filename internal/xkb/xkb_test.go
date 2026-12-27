@@ -19,7 +19,11 @@ const (
 	keyRightShift = 54
 	keyLeftCtrl   = 29
 	keyLeftAlt    = 56
+	keyLeftMeta   = 125
 	keyEnter      = 28
+	key1          = 2
+	keyO          = 24
+	keyComma      = 51
 )
 
 func keyboard(t *testing.T, n Names) *Keyboard {
@@ -141,5 +145,41 @@ func TestPhysicalKeys(t *testing.T) {
 			t.Fatalf("key %v twice", k)
 		}
 		seen[k] = true
+	}
+}
+
+// With Alt and Shift, and no other chord modifier, the key keeps its
+// text: the encoder would lose Shift without it.
+func TestAltShiftText(t *testing.T) {
+	tests := []struct {
+		name      string
+		held      []uint32
+		code      uint32
+		text      string
+		unshifted rune
+	}{
+		{"alt+shift+o", []uint32{keyLeftAlt, keyLeftShift}, keyO, "O", 'o'},
+		{"shift+alt+1", []uint32{keyLeftShift, keyLeftAlt}, key1, "!", '1'},
+		{"alt+shift+comma", []uint32{keyLeftAlt, keyLeftShift}, keyComma, "<", ','},
+		{"alt+shift+enter", []uint32{keyLeftAlt, keyLeftShift}, keyEnter, "", 0},
+		{"alt+o", []uint32{keyLeftAlt}, keyO, "", 'o'},
+		{"ctrl+alt+shift+o", []uint32{keyLeftCtrl, keyLeftAlt, keyLeftShift}, keyO, "", 'o'},
+		{"alt+shift+super+o", []uint32{keyLeftAlt, keyLeftShift, keyLeftMeta}, keyO, "", 'o'},
+		{"super+shift+o", []uint32{keyLeftMeta, keyLeftShift}, keyO, "", 'o'},
+	}
+	for _, tt := range tests {
+		k := keyboard(t, Names{Layout: "us"})
+		for _, code := range tt.held {
+			k.Press(code)
+		}
+		if got := k.Press(tt.code); got.Text != tt.text || got.Unshifted != tt.unshifted {
+			t.Errorf("%s: %+v, want text %q", tt.name, got, tt.text)
+		}
+		if got := k.Repeat(tt.code); got.Text != tt.text {
+			t.Errorf("%s repeated: %+v, want text %q", tt.name, got, tt.text)
+		}
+		if got := k.Release(tt.code); got.Text != "" {
+			t.Errorf("%s released: %+v", tt.name, got)
+		}
 	}
 }

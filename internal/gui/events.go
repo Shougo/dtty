@@ -90,6 +90,16 @@ func keyEvent(e event) (vt.KeyEvent, bool) {
 	return ev, true
 }
 
+// pressEvent is keyEvent for a key press or repeat, with the text for the
+// chords that need it: SDL sends no text event for a key with Alt.
+func pressEvent(e event) (vt.KeyEvent, bool) {
+	ev, ok := keyEvent(e)
+	if ok && vt.TextWithAlt(ev.Mods) && printable(e.typed) {
+		ev.Text = string(rune(e.typed))
+	}
+	return ev, ok
+}
+
 // keyDown handles a key press. A key that types text is held by the UI
 // until its text arrives (SDL_EVENT_TEXT_INPUT, after the key event), so
 // that both are encoded together.
@@ -100,7 +110,7 @@ func (a *App) keyDown(e event) bool {
 		// press (seen in ng). No repeat comes after a release.
 		return false
 	}
-	ev, known := keyEvent(e)
+	ev, known := pressEvent(e)
 	special := ui.KeyOther
 	switch e.key {
 	case C.SDLK_INSERT:

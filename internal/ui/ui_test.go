@@ -355,3 +355,24 @@ func TestCommitAfterChord(t *testing.T) {
 		t.Errorf("screen:\n%s", text)
 	}
 }
+
+// altShiftO is Alt+Shift+O as the platforms deliver it, with its text.
+var altShiftO = KeyPress{Known: true, Mods: vt.ModAlt | vt.ModShift, Unshifted: 'o', TextFollows: true,
+	Event: vt.KeyEvent{Key: ghostty.KeyO, Mods: vt.ModAlt | vt.ModShift, Text: "O", Unshifted: 'o'}}
+
+// Alt+Shift+O is sent at once with its own text. If the platform or the
+// input method delivers the text as well, it is not typed again.
+func TestAltShiftKey(t *testing.T) {
+	u, f := start(t, Options{}, "sh", "-c",
+		`stty -echo; read -r line; printf 'got:%s.' "$line" | cat -v; sleep 0.3`)
+	time.Sleep(200 * time.Millisecond) // stty has run
+	f.events <- func(u *UI) bool { return u.KeyDown(altShiftO) }
+	f.events <- func(u *UI) bool { return u.Commit("O") }
+	f.events <- func(u *UI) bool { return u.Commit("\n") }
+	run(t, u)
+	text := screenText(u)
+	u.Close()
+	if !strings.Contains(text, "got:^[O.") {
+		t.Errorf("screen:\n%s", text)
+	}
+}

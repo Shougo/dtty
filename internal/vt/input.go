@@ -23,11 +23,23 @@ type KeyEvent struct {
 	Mods    Mods
 	Release bool
 	Repeat  bool
-	// Text is what the key types with the current layout and modifiers
-	// (empty for keys that type nothing, and with Ctrl or Alt held).
+	// Text is what the key types with the current layout and modifiers.
+	// It is empty for keys that type nothing, for releases, and for
+	// chords with Ctrl, Alt or Super, which are encoded from Key, Mods
+	// and Unshifted. The exception is a chord that TextWithAlt reports.
 	Text string
 	// Unshifted is the character the key types without modifiers, or 0.
 	Unshifted rune
+}
+
+// TextWithAlt reports whether a key pressed with m needs its Text although
+// Alt is held: with Alt and Shift, and neither Ctrl nor Super. Without the
+// text libghostty takes Unshifted in the legacy encoding, and Shift is
+// lost: Alt+Shift+O sent ESC o. With Ctrl or Super held the text must stay
+// empty: Super+Shift+O would type "O", and Ctrl+Alt+Shift+O would be sent
+// as CSI 111;8u instead of ESC o.
+func TextWithAlt(m Mods) bool {
+	return m&(ModShift|ModCtrl|ModAlt|ModSuper) == ModShift|ModAlt
 }
 
 // EncodeKey returns the bytes to send to the program for a key, following

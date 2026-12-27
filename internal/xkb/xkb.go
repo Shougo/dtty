@@ -55,7 +55,8 @@ type Key struct {
 	Mods vt.Mods
 	// Text is what the key types, after Compose, or "": for keys that
 	// type nothing, control characters and chords with Ctrl, Alt or
-	// Super (which the key encoder builds from Key and Mods).
+	// Super (which the key encoder builds from Key and Mods), except
+	// those of vt.TextWithAlt.
 	Text string
 	// Unshifted is the character the key types in the current layout
 	// without modifiers, or 0.
@@ -203,7 +204,7 @@ func (k *Keyboard) describe(code uint32) Key {
 	}
 
 	m := k.Mods()
-	if m&(ghostty.ModCtrl|ghostty.ModAlt|ghostty.ModSuper) != 0 {
+	if m&(ghostty.ModCtrl|ghostty.ModAlt|ghostty.ModSuper) != 0 && !vt.TextWithAlt(m) {
 		return key
 	}
 	var buf [64]C.char
