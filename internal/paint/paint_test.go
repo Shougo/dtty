@@ -1,6 +1,7 @@
 package paint
 
 import (
+	"image"
 	"image/png"
 	"os"
 	"testing"
@@ -181,6 +182,149 @@ func TestToast(t *testing.T) {
 	}
 	if r := Toast(p, s, f, "", winW, winH); r != (Rect{}) {
 		t.Errorf("empty text drew %+v", r)
+	}
+}
+
+// loadSymbolFont loads the first installed font that draws text as a wide
+// symbol (see font.Glyph.Wide), or skips the test. It must be the font the
+// test names: a fallback may differ from machine to machine.
+func loadSymbolFont(t *testing.T, text string, fonts ...string) *font.Set {
+	t.Helper()
+	for _, name := range fonts {
+		f, err := font.NewSet(name, "", 96, 0)
+		if err != nil {
+			continue
+		}
+		if g := f.Glyph(text, 0, 1); g.Wide && !g.Empty() {
+			t.Cleanup(f.Close)
+			return f
+		}
+		f.Close()
+	}
+	t.Skipf("no font of %q draws %s as a wide symbol", fonts, text)
+	return nil
+}
+
+// inkBox is the box of the pixels of row 0 that differ from the default
+// background, from cell col up to cell end, in pixels from the left edge
+// of cell col. It is empty when all of them are background.
+func inkBox(p *ImagePainter, f *font.Set, col, end int) image.Rectangle {
+	bg := p.Img.RGBAAt(0, 0)
+	var box image.Rectangle
+	for y := range f.CellH {
+		for x := col * f.CellW; x < end*f.CellW; x++ {
+			if p.Img.RGBAAt(x, y) != bg {
+				dx := x - col*f.CellW
+				box = box.Union(image.Rect(dx, y, dx+1, y+1))
+			}
+		}
+	}
+	return box
+}
+
+// starFonts are fonts that draw ☆ and ★ two cells wide.
+var starFonts = []string{"Courier 10 Pitch,Noto Sans Mono CJK JP:h15", "UDEV Gothic NF:h15"}
+
+// An ordinary symbol such as ☆ has one size, whether the next cell is
+// blank or not: the last star of "★★☆☆ " was drawn larger than the others.
+func TestSymbolSizeIgnoresNextCell(t *testing.T) {
+	for _, star := range []string{"☆", "★"} {
+		t.Run(star, func(t *testing.T) {
+			f := loadSymbolFont(t, star, starFonts...)
+			s := newScreen(5, 1)
+			// The stars are in cells 1 and 2; 0, 3 and 4 are blank.
+			put(s, 0, 1, star+star+" ", false)
+			p := paintAll(s, f)
+			dump(t, "stars-"+star, p)
+			if box := inkBox(p, f, 3, 5); !box.Empty() {
+				t.Errorf("the blank cells after %s have ink at %v", star, box)
+			}
+			if a, b := inkBox(p, f, 1, 2), inkBox(p, f, 2, 5); a.Empty() || a != b {
+				t.Errorf("first %s covers %v, last %v", star, a, b)
+			}
+			for y := range f.CellH {
+				for x := range f.CellW {
+					a, b := p.Img.RGBAAt(f.CellW+x, y), p.Img.RGBAAt(2*f.CellW+x, y)
+					if a != b {
+						t.Fatalf("the two %s differ at (%d, %d): %v and %v", star, x, y, a, b)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The block cursor on an ordinary symbol covers its cell only, also when
+// the next cell is blank.
+func TestCursorOnSymbolIsOneCell(t *testing.T) {
+	for _, star := range []string{"☆", "★"} {
+		t.Run(star, func(t *testing.T) {
+			f := loadSymbolFont(t, star, starFonts...)
+			s := newScreen(4, 1)
+			put(s, 0, 1, star, false)
+			s.Cursor = screen.Cursor{Row: 0, Col: 1, Visible: true, Shape: screen.CursorBlock}
+			p := paintAll(s, f)
+			Cursor(p, s, f, true)
+			dump(t, "stars-cursor-"+star, p)
+			if box, want := inkBox(p, f, 1, 4), image.Rect(0, 0, f.CellW, f.CellH); box != want {
+				t.Errorf("block cursor on %s covers %v, want %v", star, box, want)
+			}
+		})
+	}
+}
+
+// A Nerd Font icon (U+F013, a gear) overflows into the next cell when that
+// cell is blank, and so does the block cursor on it. With text in the next
+// cell it stays in its own.
+func TestIconOverflowsIntoBlankCell(t *testing.T) {
+	const gear = "\uf013"
+	f := loadSymbolFont(t, gear, "UDEV Gothic NF:h15", "Symbols Nerd Font:h15")
+	s := newScreen(4, 1)
+	put(s, 0, 1, gear, false)
+	p := paintAll(s, f)
+	dump(t, "icon", p)
+	if box := inkBox(p, f, 1, 4); box.Max.X <= f.CellW || box.Max.X > 2*f.CellW {
+		t.Errorf("icon before a blank cell covers %v, want more than one cell of %d pixels and at most two", box, f.CellW)
+	}
+	s.Cursor = screen.Cursor{Row: 0, Col: 1, Visible: true, Shape: screen.CursorBlock}
+	Cursor(p, s, f, true)
+	if box, want := inkBox(p, f, 1, 4), image.Rect(0, 0, 2*f.CellW, f.CellH); box != want {
+		t.Errorf("block cursor on the icon covers %v, want %v", box, want)
+	}
+
+	// The next cell must look as it does without the icon before it.
+	put(s, 0, 2, "x", false)
+	p = paintAll(s, f)
+	dump(t, "icon-narrow", p)
+	if inkBox(p, f, 1, 2).Empty() {
+		t.Error("icon before text is not drawn")
+	}
+	put(s, 0, 1, " ", false)
+	alone := paintAll(s, f)
+	for y := range f.CellH {
+		for x := 2 * f.CellW; x < 4*f.CellW; x++ {
+			if p.Img.RGBAAt(x, y) != alone.Img.RGBAAt(x, y) {
+				t.Fatalf("icon drawn over the next cell's text at (%d, %d)", x, y)
+			}
+		}
+	}
+}
+
+// Every private use area may overflow, by the first character of the cell
+// alone; nothing next to those areas may.
+func TestPrivateUse(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"\ue000", true}, {"\uf8ff", true}, {"\uf900", false}, {"\ud7ff", false},
+		{"\U000effff", false}, {"\U000f0000", true}, {"\U000ffffd", true}, {"\U000ffffe", false},
+		{"\U000fffff", false}, {"\U00100000", true}, {"\U0010fffd", true}, {"\U0010fffe", false},
+		{"☆", false}, {"⏻", false}, {"\uf013\u0301", true}, {"☆\ue000", false}, {"", false},
+	} {
+		if got := privateUse(c.text); got != c.want {
+			t.Errorf("privateUse(%+q) = %v, want %v", c.text, got, c.want)
+		}
 	}
 }
 

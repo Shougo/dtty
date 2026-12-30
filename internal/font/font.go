@@ -8,11 +8,12 @@
 // spilling into its neighbours. That keeps ambiguous-width characters and
 // fallback fonts from leaving fragments on the screen.
 //
-// The exception is a symbol whose drawing is much wider than its single
-// cell, as Nerd Font icons are (their advance is one cell, their ink up to
-// two). Glyph shrinks it into its cell and marks it Wide; Spill draws it
-// over two cells, the way terminals let it overflow, for use when the
-// next cell is blank.
+// The exception is Nerd Font icons, drawn much wider than their single cell
+// (their advance is one cell, their ink up to two). Glyph shrinks any such
+// symbol into its cell and marks it Wide; Spill draws it over two cells. The
+// caller uses Spill only for an icon in a private use area before a blank
+// cell: an ordinary symbol, such as ☆ from a CJK font, stays in its cell so
+// that its size does not depend on what follows it.
 //
 // Braille patterns are drawn without a font, on an even grid (braille), and
 // so are box drawing characters, block elements and the Powerline separators
@@ -236,8 +237,8 @@ type Glyph struct {
 	// nil for other glyphs.
 	RGBA []byte
 	// Wide marks a one-cell symbol drawn much wider than its cell (a Nerd
-	// Font icon), shrunk to fit; Spill has it at its own size over two
-	// cells.
+	// Font icon, or ☆ from a CJK font), shrunk to fit; Spill has it at its
+	// own size over two cells.
 	Wide bool
 }
 
@@ -697,8 +698,9 @@ func (s *Set) Glyph(text string, style Style, cells int) *Glyph {
 }
 
 // Spill returns a one-cell symbol that Glyph marked Wide at its own size,
-// drawn from its cell over the next one. Use it when the next cell is
-// blank. For any other text it returns Glyph(text, style, 1).
+// drawn from its cell over the next one. Use it only for an icon in a
+// private use area when the next cell is blank; it does not check either.
+// For text that is not Wide it returns Glyph(text, style, 1).
 func (s *Set) Spill(text string, style Style) *Glyph {
 	if g := s.Glyph(text, style, 1); !g.Wide {
 		return g

@@ -7,9 +7,10 @@
 package paint
 
 import (
-	"math"
-
 	"image"
+	"math"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Shougo/dtty/internal/font"
 	"github.com/Shougo/dtty/internal/screen"
@@ -102,15 +103,18 @@ func RowText(p Painter, s *screen.Screen, f *font.Set, row int) {
 }
 
 // glyph returns the bitmap for the cell at (row, col), or nil for a blank
-// cell. A one-cell symbol drawn wider than its cell (a Nerd Font icon)
-// keeps its own size and overflows into the next cell when that cell is
-// blank, as in other terminals; otherwise it is shrunk into its cell.
+// cell. A one-cell symbol drawn wider than its cell is shrunk into it. Only
+// an icon in a private use area (Nerd Font) keeps its own size and overflows
+// into the next cell when that cell is blank.
 func glyph(s *screen.Screen, f *font.Set, row, col int) *font.Glyph {
 	g, _ := spillGlyph(s, f, row, col)
 	return g
 }
 
-// spillGlyph is glyph, also reporting how many cells the bitmap covers.
+// spillGlyph is glyph, also reporting how many cells the bitmap covers: two
+// for an icon that overflows. An ordinary symbol such as ☆ never does: its
+// size would depend on the next cell, and the last star of "★★☆☆ " was
+// larger than the others.
 func spillGlyph(s *screen.Screen, f *font.Set, row, col int) (*font.Glyph, int) {
 	cells := s.Row(row)
 	c := &cells[col]
@@ -119,7 +123,7 @@ func spillGlyph(s *screen.Screen, f *font.Set, row, col int) (*font.Glyph, int) 
 		return nil, w
 	}
 	g := f.Glyph(c.Text, styleOf(c), w)
-	if g.Wide && col+1 < len(cells) {
+	if g.Wide && privateUse(c.Text) && col+1 < len(cells) {
 		if n := &cells[col+1]; n.Width == 1 && blank(n.Text) {
 			return f.Spill(c.Text, styleOf(c)), 2
 		}
@@ -128,6 +132,13 @@ func spillGlyph(s *screen.Screen, f *font.Set, row, col int) (*font.Glyph, int) 
 }
 
 func blank(text string) bool { return text == "" || text == " " }
+
+// privateUse reports whether the first character of text is in one of
+// Unicode's private use areas, where Nerd Fonts put nearly all their icons.
+func privateUse(text string) bool {
+	r, _ := utf8.DecodeRuneInString(text)
+	return unicode.Is(unicode.Co, r)
+}
 
 // decorate draws underlines, strikethrough and overline inside the cell
 // box.
